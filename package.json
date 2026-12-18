@@ -1,0 +1,36 @@
+{
+  "name": "iamaster",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chat desktop local para contas Claude e Codex",
+  "type": "module",
+  "main": "dist/main/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.main.json && vite build",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit",
+    "start": "npm run build && electron .",
+    "guided": "tsx scripts/guided.ts",
+    "test": "tsc -p tsconfig.main.json && tsx --test tests/*.test.ts",
+    "probe": "tsx scripts/probe.ts",
+    "smoke": "npm run build && electron . --smoke-test",
+    "format": "prettier --write src tests scripts *.json vite.config.ts README.md docs/etapa-1-desenvolvimento.md",
+    "format:check": "prettier --check src tests scripts *.json vite.config.ts README.md docs/etapa-1-desenvolvimento.md"
+  },
+  "dependencies": {
+    "react": "19.2.5",
+    "react-dom": "19.2.5"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.19",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "electron": "37.2.1",
+    "prettier": "3.10.3",
+    "tsx": "4.23.13",
+    "typescript": "5.9.3",
+    "vite": "5.4.19"
+  },
+  "engines": {
+    "node": ">=22.16.0"
+  }
+}

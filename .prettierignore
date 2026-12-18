@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.utmp/
+package-lock.json
+docs/plano-aplicacao-windows.md

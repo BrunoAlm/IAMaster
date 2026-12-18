@@ -1,0 +1,22 @@
+node_modules/
+dist/
+.utmp/
+*.log
+*.db
+*.db-shm
+*.db-wal
+profiles/
+
+# Núcleo Rust/Tauri e motores locais
+/target/
+/src-tauri/target/
+/models/
+
+# Credenciais e configurações privadas
+.env
+.env.*
+!.env.example
+auth.json
+.credentials.json
+*.pem
+*.key
