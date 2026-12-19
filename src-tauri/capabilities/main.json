@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "Somente a janela local principal pode chamar o núcleo IAMaster.",
+  "windows": ["main"],
+  "permissions": ["allow-iamaster-command", "allow-iamaster-media-import", "allow-iamaster-media-read", "core:event:allow-listen", "core:event:allow-unlisten"]
+}

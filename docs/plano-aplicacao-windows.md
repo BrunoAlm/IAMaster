@@ -1,6 +1,6 @@
 # IAMaster — plano da aplicação Windows
 
-Data: 18/12/2026. Estado: **etapa 1 pausada por solicitação do usuário**. Arquitetura aprovada: **Tauri 2 + núcleo Rust + React/TypeScript + SQLite**, sem Pi. O protótipo Electron existente será preservado como referência; a migração não foi iniciada. O agente responsável confirmou a pausa e só retomará mediante nova instrução do usuário. Evidências e pendências do protótipo em [registro da etapa 1](etapa-1-desenvolvimento.md).
+Data: 18/12/2026. Estado: **etapa 1 retomada por instrução explícita do usuário; em desenvolvimento**. Arquitetura aprovada: **Tauri 2 + núcleo Rust + React/TypeScript + SQLite**, sem Pi. A migração foi iniciada; o protótipo Electron permanece como referência. Evidências atuais e pendências em [migração Tauri](etapa-1-tauri.md); evidências históricas em [registro do protótipo](etapa-1-desenvolvimento.md).
 
 ## 1. Objetivo e premissas
 
@@ -265,7 +265,7 @@ Sem servidor próprio, sincronização em nuvem ou conta IAMaster no MVP.
 
 ### Migração do protótipo existente
 
-A etapa 1 em Electron/Node está pausada, inclusive seus testes guiados. Preservar código, evidências, fixtures e dados locais existentes; os comandos atuais documentam o protótipo e não significam que já exista uma implementação Tauri.
+A etapa 1 foi retomada na arquitetura Rust/Tauri. Preservar código, evidências, fixtures e dados locais do protótipo Electron. Os comandos principais agora executam Tauri; o serviço Node anterior permanece somente como referência e nos testes históricos.
 
 Quando o usuário autorizar a retomada, criar a estrutura Rust/Tauri, reaproveitar componentes React compatíveis e portar os contratos, adaptadores, roteamento e persistência para Rust. Substituir preload/IPC Electron por comandos/canais Tauri, sem manter dois núcleos concorrentes. Preservar os cenários dos testes como especificação, adaptando-os à implementação Rust.
 
@@ -335,11 +335,11 @@ Salvar mensagem do usuário e execução antes do envio. Persistir texto parcial
 
 As três etapas compõem o mesmo MVP. A conclusão depende das entregas e critérios abaixo, sem estimativas de prazo.
 
-**Estado de execução:** etapa 1 pausada; etapas 2 e 3 não iniciadas. Atualizar este plano e preparar o repositório não autoriza retomar o desenvolvimento ou iniciar a migração.
+**Estado de execução:** base Rust/Tauri da etapa 1 implementada, com validações autenticadas pendentes. O usuário autorizou explicitamente iniciar a etapa 2 mesmo sem validar os logins reais e, em 18/12/2026, iniciar a etapa 3 sem concluir os testes das anteriores. Etapas 2 e 3 em desenvolvimento, com testes automatizados aprovados em 18/12/2026 e validação manual pendente. Avançar não transforma as pendências das etapas anteriores em aprovações.
 
 ### Etapa 1 — Base Windows, contas e chat
 
-**Estado: pausada por solicitação do usuário.** A retomada depende de nova instrução explícita.
+**Estado: em desenvolvimento, retomada por instrução explícita do usuário.** A etapa ainda não está concluída.
 
 **Entrega:** aplicação desktop Tauri 2, com núcleo Rust e interface React/TypeScript, abas Conversas e Modelos e contas à esquerda e chat à direita; integração dos clientes oficiais; perfis e processos isolados; múltiplas contas conectadas; catálogo de modelos; fixação de modelo/conta; distribuição automática entre contas elegíveis; quotas individuais e compartilhadas; streaming, cancelamento, rascunhos, busca e histórico local em SQLite. Portar e revalidar o protótipo conforme a seção 6, preservando o trabalho existente.
 
@@ -351,11 +351,15 @@ Se um conector não passar na prova de conceito, resolver a integração ou ajus
 
 ### Etapa 2 — Imagens e mensagens de áudio
 
+**Estado: iniciada por autorização explícita do usuário, mesmo com os logins reais pendentes.** Implementação e limites em [registro da etapa 2](etapa-2-desenvolvimento.md). Testes automatizados aprovados em 18/12/2026; validação manual pendente.
+
 **Entrega:** envio de imagens por arquivo, colagem e arrastar; geração de imagens pelo conector de assinatura compatível; visualização, zoom, copiar, salvar e reutilizar imagens; persistência das mídias. Botão Mic com gravação, prévia, descarte, transcrição local revisável e envio; respostas faladas locais em pt-BR, leitura automática configurável e controles de reprodução. Incluir seleção de dispositivo/voz, provisionamento dos modelos locais e exportação do histórico com imagens e áudios.
 
 **Critério de conclusão:** enviar imagens para análise em ambos os conectores compatíveis e gerar/recuperar ao menos uma imagem por assinatura elegível; enviar uma mensagem gravada a Claude ou Codex e ouvir a resposta com voz local. Mídias, rascunhos e transcrições permanecem disponíveis após reinício, e falhas de captura/síntese não perdem o texto nem provocam reenvio do prompt.
 
 ### Etapa 3 — Conversação para brainstorm e entrega Windows
+
+**Estado: iniciada por autorização explícita do usuário, com as pendências das etapas 1 e 2 registradas.** Implementação, limitações e testes pendentes em [registro da etapa 3](etapa-3-desenvolvimento.md); instalador em [instalação no Windows](instalacao-windows.md).
 
 **Entrega:** modo Conversar por voz com sessão contínua, detecção de fim de fala, envio automático da transcrição final, narração de trechos estáveis durante streaming, interrupção pela fala, controle de eco e estilo Brainstorm opcional. Completar tratamento de falhas, filas e eventos tardios; validar quotas, cancelamento, troca de chat e bloqueio/suspensão do Windows. Preparar instalador Tauri para Windows, provisionamento de WebView2 quando necessário, diagnóstico de dependências, motores/modelos locais e documentação curta; assinar o instalador se houver certificado. [Empacotamento Windows](https://v2.tauri.app/distribute/windows-installer/).
 

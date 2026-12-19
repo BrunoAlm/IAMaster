@@ -1,5 +1,7 @@
 # Etapa 1 — registro de desenvolvimento
 
+> Registro histórico do protótipo Electron/Node. O usuário autorizou a retomada em Rust/Tauri em 18/12/2026; acompanhe a implementação atual em [etapa-1-tauri.md](etapa-1-tauri.md). Os estados de pausa e resultados abaixo descrevem o protótipo anterior.
+
 Início: 18/12/2026. Estado: **pausada por solicitação do usuário; etapa não concluída**.
 
 Arquitetura aprovada após este protótipo: **Tauri 2 + núcleo Rust + React/TypeScript + SQLite**, sem Pi. O agente responsável confirmou a pausa; não há processos de teste sob seu controle. Código, fixtures e resultados abaixo são do protótipo Electron/Node preservado como referência. A migração não foi iniciada e o desenvolvimento/teste guiado só deve retomar com nova instrução do usuário.

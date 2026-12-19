@@ -1,7 +1,32 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { Account, Command, Conversation, DesktopAPI, Reply, State } from '../shared/contracts';
+import type { Account, Command, Conversation, DesktopAPI, MediaCommand, Reply, State } from '../shared/contracts';
+import './theme.css';
 import './style.css';
+import { applyTheme, savedTheme, type Theme } from './theme';
+import { desktop, mediaCommand } from './desktop';
+import { importImages, MediaComposer, MediaSettings, MessageMedia, SpeechControl, stopPlayback } from './MediaTools';
+import { VoiceConversation, voiceTurnFor } from './VoiceConversation';
+
+window.iamaster = desktop;
+applyTheme();
+
+function ThemeSetting() {
+  const [theme, setTheme] = useState<Theme>(savedTheme);
+  return (
+    <section className="voice-settings">
+      <h3>Aparência</h3>
+      <label>
+        Tema
+        <select value={theme} onChange={(e) => { const next = e.target.value as Theme; applyTheme(next); setTheme(next); }}>
+          <option value="system">Seguir o Windows</option>
+          <option value="light">Claro</option>
+          <option value="dark">Escuro</option>
+        </select>
+      </label>
+    </section>
+  );
+}
 
 declare global {
   interface Window {
@@ -63,11 +88,16 @@ function App() {
   const [provider, setProvider] = useState<'codex' | 'claude'>('codex');
   const [accountName, setAccountName] = useState('');
   const [working, setWorking] = useState(false);
+  const [capturing, setCapturing] = useState(false);
+  const [voiceActive, setVoiceActive] = useState(false);
+  const seenMediaJobs = useRef(new Set<string>());
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const scroll = useRef<HTMLDivElement>(null);
   const initial = useRef(false);
-  async function command(c: Command): Promise<Reply> {
-    const r = await window.iamaster.command(c);
+  async function command(c: Command | MediaCommand): Promise<Reply> {
+    const isMedia = c.type.startsWith('media.') || c.type.startsWith('speech.') || c.type === 'engine.install' || c.type === 'engine.remove' || c.type === 'conversation.export' || c.type === 'conversation.autoRead';
+    // Voice, Brainstorm and diagnostics commands are part of Command and use the same Tauri command.
+    const r = await (isMedia ? mediaCommand(c as MediaCommand) : window.iamaster.command(c as Command));
     if (r.ok) {
       setState(r.state);
       if (c.type === 'account.login.copy')
@@ -98,6 +128,27 @@ function App() {
     (r) => r.conversationId === selected && ['running', 'queued'].includes(r.status),
   );
   const draft = chat ? (drafts[chat.id] ?? chat.draft) : '';
+  const mediaActions = { state, apply: (r: Reply) => { if (r.ok) setState(r.state); else setNotice(r.error); }, notice: setNotice };
+  // Server-side draft changes (an utterance kept for review) replace the local copy of that draft.
+  const resyncDraft = (id: string) => setDrafts((old) => { if (!(id in old)) return old; const next = { ...old }; delete next[id]; return next; });
+  useEffect(() => {
+    for (const job of state.jobs ?? []) {
+      if (!['completed', 'failed', 'cancelled'].includes(job.status) || seenMediaJobs.current.has(job.id)) continue;
+      seenMediaJobs.current.add(job.id);
+      if (job.status === 'failed' && job.error) setNotice(job.error);
+      if (job.status === 'completed' && job.kind === 'transcribe' && job.conversationId) {
+        const transcript = state.media?.find((a) => a.id === job.targetId)?.transcript;
+        if (transcript) setDrafts((old) => {
+          const id = job.conversationId!; const previous = old[id];
+          return previous === undefined || previous.includes(transcript) ? old : { ...old, [id]: `${previous}${previous ? '\n' : ''}${transcript}` };
+        });
+      }
+    }
+  }, [state.jobs, state.media]);
+  useEffect(() => {
+    stopPlayback();
+    return () => { stopPlayback(); };
+  }, [selected]);
   useEffect(() => {
     const el = scroll.current;
     if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 300)
@@ -119,11 +170,12 @@ function App() {
     // Persist every edit, including while another chat is streaming.
     void command({ type: 'conversation.draft', id: chat.id, text });
   }
-  async function send(confirmTransfer = false) {
-    if (!chat || !draft.trim() || working) return;
+  async function send(confirmTransfer = false, generateImage = false) {
+    const hasImages = chat?.draftMedia?.some((id) => state.media?.some((a) => a.id === id && a.kind === 'image'));
+    if (!chat || (!draft.trim() && !hasImages) || working || capturing || voiceActive) return;
     setWorking(true);
     setNotice('');
-    const input = { conversationId: chat.id, text: draft, confirmTransfer };
+    const input = { conversationId: chat.id, text: draft, confirmTransfer, generateImage };
     const r = await window.iamaster.command({ type: 'send', input });
     if (r.ok) {
       setState(r.state);
@@ -391,7 +443,7 @@ function App() {
           }}
         />
       </aside>
-      <main className="main-area">
+      <main className="main-area" onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={(e) => { if (!e.dataTransfer.files.length) return; e.preventDefault(); void importImages(Array.from(e.dataTransfer.files), chat, mediaActions); }} onPaste={(e) => { const files = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/')); if (files.length) { e.preventDefault(); void importImages(files, chat, mediaActions); } }}>
         <header className="chat-header">
           <div className="header-left">
             {collapsed && (
@@ -422,6 +474,7 @@ function App() {
           <div className="header-actions">
             {chat && (
               <>
+                <button title="Exportar conversa com imagens e áudios" className="icon-button" onClick={() => void command({ type: 'conversation.export', id: chat.id })}>⇩</button>
                 <button
                   title="Renomear conversa"
                   className="icon-button"
@@ -447,7 +500,7 @@ function App() {
                 </button>
               </>
             )}
-            <span className="phase-label">ETAPA 01</span>
+            <span className="phase-label">ETAPA 03</span>
           </div>
         </header>
         {notice && (
@@ -539,6 +592,7 @@ function App() {
                               })}
                         </span>
                       </div>
+                      <MessageMedia message={m} actions={mediaActions} reuseIn={chat?.id} />
                       {m.text ? (
                         <RichText text={m.text} />
                       ) : (
@@ -564,7 +618,13 @@ function App() {
                               Copiar
                             </button>
                           )}
-                          {run?.status === 'cancelled' && <span>Interrompida</span>}
+                          {run?.status === 'cancelled' && <span>{voiceTurnFor(state, run.id)?.status === 'interrupted' ? 'Interrompida pela sua fala' : 'Interrompida'}</span>}
+                          {(() => {
+                            const turn = voiceTurnFor(state, run?.id);
+                            if (!turn) return null;
+                            const narrated = turn.chunks.filter((c) => c.status === 'played').length;
+                            return <span className="voice-mark">Conversa por voz · {narrated ? `${narrated} de ${turn.chunks.length} trechos narrados` : 'nenhum trecho narrado'}{turn.status === 'interrupted' && turn.chunks.length > narrated ? ' · o restante não foi ouvido' : ''}</span>;
+                          })()}
                           {run?.status === 'interrupted' && (
                             <span>Interrompida ao fechar o aplicativo</span>
                           )}
@@ -576,7 +636,10 @@ function App() {
                                 const original = state.messages.find(
                                   (msg) => msg.runId === run.id && msg.role === 'user',
                                 );
-                                if (original) editDraft(original.text);
+                                if (original) {
+                                  editDraft(original.text);
+                                  if (chat) for (const mediaId of original.mediaIds ?? []) void command({ type: 'media.attach', id: chat.id, mediaId });
+                                }
                               }}
                             >
                               Preparar nova tentativa
@@ -584,6 +647,9 @@ function App() {
                           )}
                         </div>
                       )}
+                      {m.role === 'assistant' && ['waiting', 'generating'].includes(run?.imageStatus ?? '') && <p role="status">Gerando imagem no provedor… O arquivo será mostrado quando for recebido.</p>}
+                      {m.role === 'user' && voiceTurnFor(state, m.runId) && <small className="voice-mark">Fala transcrita localmente e enviada automaticamente · o provedor recebeu somente o texto</small>}
+                      {m.role === 'assistant' && <SpeechControl message={m} run={run} autoRead={Boolean(chat?.autoRead) && !voiceActive} enabled={!capturing && !voiceActive} actions={mediaActions} />}
                     </div>
                   </article>
                 );
@@ -592,7 +658,12 @@ function App() {
           )}
         </div>
         <div className="composer-area">
+          <VoiceConversation chat={chat} actions={mediaActions} onActiveChange={setVoiceActive} resyncDraft={resyncDraft} />
           <div className="composer">
+            <MediaComposer chat={chat} actions={mediaActions} micDisabled={voiceActive} onCaptureChange={(active) => {
+              setCapturing(active);
+              if (active) for (const job of state.jobs ?? []) if (job.kind === 'speech' && job.conversationId === selected && ['queued', 'running'].includes(job.status)) void mediaCommand({ type: 'media.cancel', id: job.id });
+            }} />
             <textarea
               aria-label="Sua mensagem"
               placeholder={
@@ -613,6 +684,7 @@ function App() {
               rows={2}
             />
             <div className="composer-tools">
+              {chat && <label className="auto-read"><input type="checkbox" checked={Boolean(chat.autoRead)} onChange={(e) => void command({ type: 'conversation.autoRead', id: chat.id, enabled: e.target.checked })} />Ler respostas</label>}
               <span className="composer-account">
                 <span className={currentRun ? 'live-dot' : 'local-dot'} />
                 {currentRun
@@ -633,14 +705,17 @@ function App() {
                   ■ Interromper
                 </button>
               ) : (
+                <>
+                {chat?.provider === 'codex' && <button className="outline-button" disabled={!draft.trim() || working || capturing || voiceActive} title="Solicitar geração ao Codex. A disponibilidade depende da conta e do cliente." onClick={() => void send(false, true)}>Gerar imagem</button>}
                 <button
                   className="send-button"
                   aria-label="Enviar mensagem"
-                  disabled={!chat || !draft.trim() || working}
+                  disabled={!chat || (!draft.trim() && !(chat.draftMedia?.some((id) => state.media?.some((a) => a.id === id && a.kind === 'image')))) || working || capturing || voiceActive}
                   onClick={() => void send()}
                 >
                   ↑
                 </button>
+                </>
               )}
             </div>
           </div>
@@ -736,9 +811,25 @@ function App() {
                   cliente e à conta selecionados.
                 </p>
                 <p>
-                  Esta versão inicia a etapa 1. Imagens, microfone e respostas faladas serão
-                  implementados nas próximas etapas.
+                  Esta versão está na etapa 3. Conversa por voz, imagens, mensagens por microfone e
+                  voz local ainda precisam de validação completa neste computador e nas contas
+                  conectadas.
                 </p>
+                <ThemeSetting />
+                <MediaSettings actions={mediaActions} />
+                <section className="voice-settings">
+                  <h3>Diagnóstico do ambiente</h3>
+                  <button onClick={() => void command({ type: 'diagnostics' })}>Verificar dependências</button>
+                  {state.diagnostics && (
+                    <ul className="diagnostics">
+                      <li>WebView2: {state.diagnostics.webview ?? 'não encontrado — reinstale o IAMaster ou instale o WebView2 Runtime'}</li>
+                      <li>Codex: {state.diagnostics.codex ?? 'cliente oficial não encontrado no PATH'}</li>
+                      <li>Claude Code: {state.diagnostics.claude ?? 'cliente oficial não encontrado no PATH'}</li>
+                      <li>Transcrição local: {state.diagnostics.stt ? 'instalada' : 'não instalada'} · Voz local: {state.diagnostics.tts ? 'instalada' : 'não instalada'}</li>
+                      <li>IAMaster {state.diagnostics.appVersion} · {state.diagnostics.os} · verificado {date(state.diagnostics.checkedAt)}</li>
+                    </ul>
+                  )}
+                </section>
                 <p className="field-hint">
                   Os clientes oficiais Codex e Claude Code precisam estar instalados. O IAMaster não
                   conecta APIs cobradas separadamente.

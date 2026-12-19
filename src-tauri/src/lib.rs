@@ -1,0 +1,82 @@
+mod core;
+pub mod engines;
+pub mod media;
+pub mod model;
+pub mod providers;
+pub mod router;
+pub mod store;
+pub mod voice;
+
+use tauri::{Emitter, Manager};
+
+#[tauri::command]
+async fn iamaster_media_import(window: tauri::WebviewWindow, core: tauri::State<'_, core::Handle>, request: tauri::ipc::Request<'_>) -> Result<serde_json::Value, String> {
+    if window.label() != "main" { return Err("Janela não autorizada.".into()); }
+    let header = |key| request.headers().get(key).and_then(|v| v.to_str().ok()).map(str::to_owned).ok_or_else(|| "Metadados de mídia inválidos.".to_string());
+    let conversation = header("x-conversation-id")?; model::valid_id(&conversation)?;
+    let kind = header("x-media-kind")?; let name = header("x-media-name")?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("A mídia deve ser enviada por canal binário.".into()); };
+    if bytes.is_empty() || bytes.len() > media::MAX_AUDIO_BYTES { return Err("Mídia vazia ou com tamanho excessivo.".into()); }
+    if kind == "voice" {
+        // Finalized utterance of the active voice session; the core decides whether it may be sent.
+        let session = header("x-voice-session")?; model::valid_id(&session)?;
+        let speech_end_at = request.headers().get("x-voice-speech-end").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<i64>().ok());
+        let review = request.headers().get("x-voice-review").is_some_and(|v| v.as_bytes() == b"1");
+        let _ = name;
+        return Ok(core.import_voice(session, conversation, speech_end_at, review, bytes.clone()).await);
+    }
+    Ok(core.import_media(conversation, kind, name, bytes.clone()).await)
+}
+
+#[tauri::command]
+async fn iamaster_media_read(window: tauri::WebviewWindow, core: tauri::State<'_, core::Handle>, id: String, thumbnail: bool) -> Result<tauri::ipc::Response, String> {
+    if window.label() != "main" { return Err("Janela não autorizada.".into()); }
+    model::valid_id(&id)?;
+    core.read_media(id, thumbnail).await.map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+async fn iamaster_command(
+    window: tauri::WebviewWindow,
+    core: tauri::State<'_, core::Handle>,
+    command: model::Command,
+) -> Result<serde_json::Value, String> {
+    if window.label() != "main" {
+        return Err("Janela não autorizada.".into());
+    }
+    Ok(core.command(command).await)
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let root = match std::env::var_os("IAMASTER_DATA_DIR") {
+                Some(path) => {
+                    let path = std::path::PathBuf::from(path);
+                    if !path.is_absolute() {
+                        return Err("IAMASTER_DATA_DIR deve ser um caminho absoluto.".into());
+                    }
+                    path
+                }
+                None => app.path().app_local_data_dir()?,
+            };
+            let handle = app.handle().clone();
+            app.manage(core::start(root, move || {
+                let _ = handle.emit_to("main", "iamaster:change", ());
+            })?);
+            if !cfg!(debug_assertions) || !std::env::args().any(|a| a == "--smoke-test") {
+                app.get_webview_window("main").ok_or("Janela principal ausente.")?.show()?;
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![iamaster_command, iamaster_media_import, iamaster_media_read])
+        .build(tauri::generate_context!())
+        .expect("Não foi possível iniciar IAMaster")
+        .run(|handle, event| {
+            if let tauri::RunEvent::ExitRequested { .. } = event {
+                if let Some(core) = handle.try_state::<core::Handle>() {
+                    let _ = core.tx.try_send(core::Event::Stop);
+                }
+            }
+        });
+}

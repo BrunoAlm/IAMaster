@@ -1,0 +1,7 @@
+fn main() {
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(&["iamaster_command", "iamaster_media_import", "iamaster_media_read"])),
+    )
+    .expect("Não foi possível gerar as permissões do IAMaster");
+}
