@@ -5,12 +5,14 @@ dist/
 *.db
 *.db-shm
 *.db-wal
+*.db.backup
 profiles/
 
 # Núcleo Rust/Tauri e motores locais
 /target/
 /src-tauri/target/
 /models/
+/src-tauri/gen/
 
 # Credenciais e configurações privadas
 .env

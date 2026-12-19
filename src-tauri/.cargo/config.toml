@@ -1,0 +1,3 @@
+[build]
+# Keep development builds responsive while other applications are running.
+jobs = 1

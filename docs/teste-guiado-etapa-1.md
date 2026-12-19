@@ -1,5 +1,7 @@
 # Teste guiado — etapa 1
 
+> Roteiro histórico do Electron. A retomada autorizada usa Rust/Tauri; os comandos principais e o iniciador `.cmd` agora abrem Tauri com dados separados. Consulte [o registro atual](etapa-1-tauri.md) para o roteiro da migração. Nenhuma aprovação anterior foi transferida automaticamente.
+
 Estado: **pausado por solicitação do usuário**. Este roteiro pertence ao protótipo Electron/Node, preservado como referência; a arquitetura aprovada passa a ser Rust/Tauri. Não retomar o teste sem nova instrução. Somente marcar um item aprovado depois de observar o resultado.
 
 Execute `Iniciar-teste-guiado.cmd` na raiz do projeto ou `npm run guided` no PowerShell. O iniciador compila o app e usa `.utmp/guided/data` para manter contas e histórico entre reinícios. Cada abertura registra apenas eventos técnicos em `.utmp/guided/sessions`; nunca copiar arquivos de credenciais para o relatório.

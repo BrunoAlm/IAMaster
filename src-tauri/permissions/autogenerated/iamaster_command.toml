@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-iamaster-command"
+description = "Enables the iamaster_command command without any pre-configured scope."
+commands.allow = ["iamaster_command"]
+
+[[permission]]
+identifier = "deny-iamaster-command"
+description = "Denies the iamaster_command command without any pre-configured scope."
+commands.deny = ["iamaster_command"]

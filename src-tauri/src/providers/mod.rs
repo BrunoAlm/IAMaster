@@ -1,0 +1,118 @@
+mod claude;
+mod codex;
+pub mod process;
+pub(crate) mod supervisor;
+
+use crate::model::*;
+use serde_json::Value;
+use std::{path::PathBuf, sync::Arc};
+use tokio::sync::{mpsc, Mutex};
+use tokio_util::sync::CancellationToken;
+
+pub struct Snapshot {
+    pub connected: bool,
+    pub identity: Option<String>,
+    pub plan: Option<String>,
+    pub models: Vec<Model>,
+    pub quotas: Vec<Quota>,
+}
+pub enum Update {
+    Session(String),
+    Model(String),
+    Text(String),
+    Quotas(Vec<Quota>),
+    ImageProgress,
+    Generated(Vec<u8>),
+    ImageError(String),
+}
+pub enum TurnPart { Text(String), Image { path: PathBuf, mime: String } }
+pub struct Turn {
+    pub model: String,
+    pub parts: Vec<TurnPart>,
+    pub generate_image: bool,
+    pub binding: Option<Binding>,
+    pub updates: mpsc::Sender<Update>,
+    pub cancel: CancellationToken,
+}
+impl Turn {
+    pub async fn emit(&self, event: Update) -> Result<(), String> {
+        tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => Err("Resposta cancelada.".into()),
+            r = self.updates.send(event) => r.map_err(|_| "Aplicativo encerrando.".into())
+        }
+    }
+    pub async fn report_model(&self, model: &str) -> Result<(), String> {
+        self.emit(Update::Model(model.to_string())).await?;
+        if model != self.model {
+            return Err(
+                "O cliente reportou um modelo diferente do fixado. Execução interrompida.".into(),
+            );
+        }
+        Ok(())
+    }
+}
+pub struct Client {
+    pub provider: Provider,
+    pub profile: PathBuf,
+    pub codex: Mutex<Option<process::Rpc>>,
+    pub login: Mutex<Option<tokio::process::Child>>,
+}
+impl Client {
+    pub fn new(provider: Provider, profile: PathBuf) -> Arc<Self> {
+        Arc::new(Self {
+            provider,
+            profile,
+            codex: Mutex::new(None),
+            login: Mutex::new(None),
+        })
+    }
+    pub async fn refresh(&self) -> Result<Snapshot, String> {
+        match self.provider {
+            Provider::Codex => self.codex_refresh().await,
+            Provider::Claude => self.claude_refresh().await,
+        }
+    }
+    pub async fn login(&self) -> Result<Option<String>, String> {
+        match self.provider {
+            Provider::Codex => self.codex_login().await.map(Some),
+            Provider::Claude => self.claude_login().await.map(|_| None),
+        }
+    }
+    pub async fn cancel_login(&self) {
+        if let Some(mut child) = self.login.lock().await.take() {
+            let _ = child.kill().await;
+        }
+        if let Some(mut rpc) = self.codex.lock().await.take() {
+            rpc.stop().await;
+        }
+    }
+    pub async fn finish_login(&self) {
+        if let Some(mut child) = self.login.lock().await.take() {
+            let _ = child.kill().await;
+        }
+    }
+    pub async fn logout(&self) -> Result<(), String> {
+        match self.provider {
+            Provider::Codex => self.codex_logout().await,
+            Provider::Claude => {
+                let (ok, _) =
+                    process::capture(&self.provider, &self.profile, &["auth", "logout"]).await?;
+                if ok {
+                    Ok(())
+                } else {
+                    Err("Claude não confirmou o logout.".into())
+                }
+            }
+        }
+    }
+    pub async fn turn(&self, turn: Turn) -> Result<(), String> {
+        match self.provider {
+            Provider::Codex => self.codex_turn(turn).await,
+            Provider::Claude => self.claude_turn(turn).await,
+        }
+    }
+}
+fn string(v: &Value) -> Option<String> {
+    v.as_str().map(str::to_owned)
+}
