@@ -1,0 +1,6 @@
+﻿[
+  { "id": "qwen2.5:1.5b", "use": "Chat leve", "size": "986 MB", "ram": 8 },
+  { "id": "qwen2.5-coder:7b", "use": "Programação", "size": "4,7 GB", "ram": 16 },
+  { "id": "mistral:7b", "use": "Uso geral", "size": "4,4 GB", "ram": 16 },
+  { "id": "qwen2.5:7b", "use": "Chat multilíngue", "size": "4,7 GB", "ram": 16 }
+]

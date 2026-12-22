@@ -1,3 +1,4 @@
+pub(crate) mod ollama;
 mod claude;
 mod codex;
 pub mod process;
@@ -29,6 +30,7 @@ pub enum TurnPart { Text(String), Image { path: PathBuf, mime: String } }
 pub struct Turn {
     pub model: String,
     pub parts: Vec<TurnPart>,
+    pub local_history: Vec<Message>,
     pub generate_image: bool,
     pub binding: Option<Binding>,
     pub updates: mpsc::Sender<Update>,
@@ -69,12 +71,14 @@ impl Client {
     }
     pub async fn refresh(&self) -> Result<Snapshot, String> {
         match self.provider {
+            Provider::Ollama => ollama::refresh().await,
             Provider::Codex => self.codex_refresh().await,
             Provider::Claude => self.claude_refresh().await,
         }
     }
     pub async fn login(&self) -> Result<Option<String>, String> {
         match self.provider {
+            Provider::Ollama => Err("O Ollama não exige login.".into()),
             Provider::Codex => self.codex_login().await.map(Some),
             Provider::Claude => self.claude_login().await.map(|_| None),
         }
@@ -94,6 +98,7 @@ impl Client {
     }
     pub async fn logout(&self) -> Result<(), String> {
         match self.provider {
+            Provider::Ollama => Ok(()),
             Provider::Codex => self.codex_logout().await,
             Provider::Claude => {
                 let (ok, _) =
@@ -108,6 +113,7 @@ impl Client {
     }
     pub async fn turn(&self, turn: Turn) -> Result<(), String> {
         match self.provider {
+            Provider::Ollama => ollama::chat(turn).await,
             Provider::Codex => self.codex_turn(turn).await,
             Provider::Claude => self.claude_turn(turn).await,
         }

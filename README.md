@@ -1,6 +1,16 @@
 # IAMaster
 
-Aplicativo Windows para conversar e fazer brainstorm com contas próprias Claude e Codex.
+Aplicativo Windows para conversar e fazer brainstorm com contas próprias Claude e Codex ou modelos locais no Ollama.
+
+## Modelos locais
+
+Em **Modelos e contas → Modelos locais · Instalar**, escolha um modelo e confira o tamanho aproximado e a RAM sugerida. As estimativas variam conforme a quantização, o contexto e os demais programas abertos.
+
+1. Escolha a conta e o modelo de assinatura que orientarão a instalação. Informe RAM, espaço livre e GPU se quiser uma avaliação personalizada. **Pedir orientação** abre uma conversa separada com esses dados e usa a cota da assinatura.
+2. Se necessário, baixe e execute o [instalador oficial do Ollama](https://ollama.com/download/windows). Com o Ollama aberto, clique em **Verificar conexão**.
+3. Leia a resposta, clique em **Instalar** e aguarde o download pelo Ollama. Depois, escolha **Usar em nova conversa**.
+
+Para modelos já instalados, basta verificar a conexão e selecionar **Ollama · Local** na conversa. O conector usa a porta local 11434, aceita texto e não requer assinatura para conversar. Modelos de embeddings ou sem suporte a chat podem aparecer na lista e falhar ao responder. Confira a licença de cada modelo antes de usá-lo.
 
 **Etapa 3 em desenvolvimento**, por autorização do usuário mesmo com os testes das etapas 1 e 2 pendentes. Arquitetura: **Tauri 2 + Rust + React/TypeScript + SQLite**, sem Pi. O código inclui imagens, gravação, transcrição/voz local, exportação, **conversa por voz contínua para brainstorm** (envio automático, narração por trechos, interrupção pela fala, apertar para falar) e instalador NSIS. Os testes automatizados das etapas 2 e 3 foram aprovados; a validação manual e com contas reais continua pendente. Consulte o [plano](docs/plano-aplicacao-windows.md), a [base Tauri](docs/etapa-1-tauri.md), os registros das etapas [2](docs/etapa-2-desenvolvimento.md) e [3](docs/etapa-3-desenvolvimento.md) e a [instalação no Windows](docs/instalacao-windows.md).
 

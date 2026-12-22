@@ -1,3 +1,4 @@
+import { LocalModels } from './LocalModels';
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Account, Command, Conversation, DesktopAPI, MediaCommand, Reply, State } from '../shared/contracts';
@@ -36,7 +37,7 @@ declare global {
 const empty: State = { accounts: [], conversations: [], messages: [], runs: [] };
 const date = (time: number) =>
   new Date(time).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
-const names = { codex: 'Codex', claude: 'Claude' };
+const names = { codex: 'Codex', claude: 'Claude', ollama: 'Ollama' };
 function RichText({ text }: { text: string }) {
   return (
     <div className="rich-text">
@@ -76,6 +77,14 @@ function RichText({ text }: { text: string }) {
   );
 }
 function App() {
+  const [localOpen, setLocalOpen] = useState(false);
+  async function useLocal(model: string) {
+    const r = await command({ type: 'conversation.create' });
+    if (!r.ok || !r.createdId) return;
+    const id = r.createdId;
+    const s = await command({ type: 'conversation.select', id, selection: { provider: 'ollama', accountId: null, model } });
+    if (s.ok) { setSelected(id); setTab('chats'); setLocalOpen(false); }
+  }
   const [state, setState] = useState<State>(empty);
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<'chats' | 'accounts'>('chats');
@@ -323,6 +332,7 @@ function App() {
             </>
           ) : (
             <>
+              <button className="outline-button full-width" onClick={() => setLocalOpen(true)}>Modelos locais · Instalar</button>
               <div className="section-label">NESTA CONVERSA</div>
               {chat ? (
                 <div className="selection-fields">
@@ -337,6 +347,7 @@ function App() {
                     >
                       <option value="codex">Codex</option>
                       <option value="claude">Claude</option>
+                      <option value="ollama">Ollama · Local</option>
                     </select>
                   </label>
                   <label>
@@ -725,6 +736,8 @@ function App() {
           </div>
         </div>
       </main>
+      <LocalModels open={localOpen} state={state} chat={chat} command={command} close={() => setLocalOpen(false)}
+        connect={() => { setLocalOpen(false); setDialog('connect'); }} useModel={useLocal} />
       {dialog && (
         <div
           className="modal-backdrop"
@@ -871,7 +884,11 @@ function AccountCard({
     }
   }
   return (
-    <div className="account-card">
+    a.provider === 'ollama' ? <div className="account-card">
+      <strong>Ollama · {a.connected ? a.models.length + ' modelos locais' : 'Desconectado'}</strong>
+      {a.problem && <p className="account-problem">{a.problem}</p>}
+      <div className="account-actions"><button disabled={busy} onClick={() => void act('account.refresh')}>Atualizar conexão</button></div>
+    </div> : <div className="account-card">
       <div className="account-title">
         <span className={`provider-icon ${a.provider}`}>{a.provider === 'codex' ? '◎' : '✳'}</span>
         <div>

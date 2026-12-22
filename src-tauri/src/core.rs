@@ -241,6 +241,9 @@ impl Core {
             Command::State => {}
             Command::CreateAccount { input } => {
                 text(&input.name, 80, false)?;
+                if input.provider == Provider::Ollama && self.store.state()?.accounts.iter().any(|a| a.provider == Provider::Ollama) {
+                    return Err("Ollama já configurado.".into());
+                }
                 let a = Account {
                     id: id(),
                     provider: input.provider,
@@ -711,7 +714,8 @@ impl Core {
                         && (!m.text.is_empty() || !m.media_ids.is_empty())
                 })
                 .collect();
-            let parts = match self.turn_parts(&item.user, &history, binding.is_none(), c.brainstorm) {
+            let local = account.provider == Provider::Ollama;
+            let parts = match self.turn_parts(&item.user, &history, !local && binding.is_none(), c.brainstorm) {
                 Ok(parts) => parts,
                 Err(error) => { self.scheduler.release(&item.run.id); item.run.status = "failed".into(); item.run.error = Some(error); self.store.save_run(&item.run)?; self.voice_run_finished(&item.run.id, "failed", item.run.error.clone(), "")?; continue; }
             };
@@ -752,6 +756,7 @@ impl Core {
                     .turn(Turn {
                         model,
                         parts,
+                        local_history: if local { history } else { vec![] },
                         generate_image,
                         binding,
                         updates,
@@ -777,7 +782,7 @@ impl Core {
                         a.connected = s.connected;
                         a.identity = s.identity;
                         a.plan = s.plan;
-                        if a.provider == Provider::Codex {
+                        if a.provider != Provider::Claude {
                             a.models = s.models;
                         } else if !s.models.is_empty() {
                             // Claude: refresh the reported catalog and keep the IDs added manually.
@@ -1577,6 +1582,30 @@ mod tests {
             .runs
             .iter()
             .any(|r| r.status == "cancelled"));
+    }
+    #[test]
+    fn installation_requires_completed_subscription_guide_for_same_model() {
+        use crate::providers::ollama::guided;
+        let mut f = fixture();
+        let core = &mut f.core;
+        let a = account(core, None, 0);
+        let c = chat(core, Some(&a));
+        core.send(SendRequest {
+            conversation_id: c.id,
+            text: "Instalação guiada de mistral:7b via Ollama no IAMaster".into(),
+            confirm_transfer: false,
+            generate_image: false,
+        }).unwrap();
+        core.drain().unwrap();
+        let run = core.active.keys().next().unwrap().clone();
+        core.event(Event::Update(run.clone(), Update::Text("Orientação".into()))).unwrap();
+        assert!(!guided(&core.snapshot().unwrap(), &run, "mistral:7b"));
+        core.event(Event::Finished(run.clone(), Ok(()))).unwrap();
+        let mut state: State = serde_json::from_value(json!(core.snapshot().unwrap())).unwrap();
+        assert!(guided(&state, &run, "mistral:7b"));
+        assert!(!guided(&state, &run, "qwen2.5:7b"));
+        state.accounts[0].provider = Provider::Ollama;
+        assert!(!guided(&state, &run, "mistral:7b"));
     }
     #[test]
     fn cancelled_run_rejects_late_text_and_invalidates_session() {

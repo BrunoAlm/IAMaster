@@ -17,12 +17,14 @@ pub fn id() -> String {
 pub enum Provider {
     Codex,
     Claude,
+    Ollama,
 }
 impl Provider {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Codex => "codex",
             Self::Claude => "claude",
+            Self::Ollama => "ollama",
         }
     }
 }

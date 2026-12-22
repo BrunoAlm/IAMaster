@@ -1,4 +1,4 @@
-export type Provider = 'codex' | 'claude';
+export type Provider = 'codex' | 'claude' | 'ollama';
 export interface Model {
   id: string;
   name: string;

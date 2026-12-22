@@ -10,6 +10,23 @@ pub mod voice;
 use tauri::{Emitter, Manager};
 
 #[tauri::command]
+async fn ollama_download(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" { return Err("Janela não autorizada.".into()); }
+    open::that("https://ollama.com/download/windows").map_err(|_| "Abra https://ollama.com/download/windows".into())
+}
+
+#[tauri::command]
+async fn ollama_install(window: tauri::WebviewWindow, core: tauri::State<'_, core::Handle>, model: String, guide_run: String, progress: tauri::ipc::Channel<String>) -> Result<(), String> {
+    if window.label() != "main" { return Err("Janela não autorizada.".into()); }
+    let mut reply = core.command(model::Command::State).await;
+    let state: model::State = serde_json::from_value(reply["state"].take()).map_err(|_| "Estado indisponível.")?;
+    if !providers::ollama::guided(&state, &guide_run, &model) {
+        return Err("Conclua a orientação com sua assinatura para este modelo.".into());
+    }
+    providers::ollama::pull(&model, |status| { let _ = progress.send(status); }).await
+}
+
+#[tauri::command]
 async fn iamaster_media_import(window: tauri::WebviewWindow, core: tauri::State<'_, core::Handle>, request: tauri::ipc::Request<'_>) -> Result<serde_json::Value, String> {
     if window.label() != "main" { return Err("Janela não autorizada.".into()); }
     let header = |key| request.headers().get(key).and_then(|v| v.to_str().ok()).map(str::to_owned).ok_or_else(|| "Metadados de mídia inválidos.".to_string());
@@ -69,7 +86,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![iamaster_command, iamaster_media_import, iamaster_media_read])
+        .invoke_handler(tauri::generate_handler![ollama_install, ollama_download, iamaster_command, iamaster_media_import, iamaster_media_read])
         .build(tauri::generate_context!())
         .expect("Não foi possível iniciar IAMaster")
         .run(|handle, event| {

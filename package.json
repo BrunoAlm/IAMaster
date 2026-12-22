@@ -1,6 +1,6 @@
 {
   "name": "iamaster",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Chat desktop local para contas Claude e Codex",
   "type": "module",

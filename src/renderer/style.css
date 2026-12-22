@@ -952,3 +952,6 @@ small {
   gap: 8px;
   margin-bottom: 10px;
 }
+.local-models { width: min(590px, 94vw); font-size: 13px; overflow-wrap: anywhere; }
+.local-models label { display: grid; gap: 6px; margin: 14px 0; }
+.local-guide { white-space: pre-wrap; line-height: 1.55; margin-top: 12px; }

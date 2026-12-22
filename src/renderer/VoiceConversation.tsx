@@ -5,7 +5,7 @@ import { claimPlayback, preferences } from './MediaTools';
 import { percentiles, startVoice, type Utterance, type VoiceEngine } from './voice';
 
 type Actions = { state: State; apply(reply: Reply): void; notice(text: string): void };
-const names = { codex: 'Codex', claude: 'Claude' };
+const names = { codex: 'Codex', claude: 'Claude', ollama: 'Ollama' };
 const narrationTurn = (session: VoiceSession | undefined) => session && [...session.turns].reverse().find((t) => t.runId);
 const busyTurn = (turn: VoiceTurn | undefined) =>
   Boolean(turn && !turn.silenced && (['sent', 'responding'].includes(turn.status) || turn.chunks.some((c) => c.status === 'queued' || c.status === 'ready')));

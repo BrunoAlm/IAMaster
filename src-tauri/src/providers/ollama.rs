@@ -1,0 +1,234 @@
+use super::*;
+use serde_json::json;
+use std::time::Duration;
+
+const BASE: &str = "http://127.0.0.1:11434/api";
+const OFFLINE: &str = "Instale ou abra o Ollama e atualize a conexão (porta 11434).";
+
+fn client(seconds: u64) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(seconds))
+        .build()
+        .map_err(|_| OFFLINE.into())
+}
+fn local(v: &Value) -> bool {
+    v["remote_model"].is_null()
+        && v["remote_host"].is_null()
+        && v["name"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty() && !s.to_lowercase().contains("cloud"))
+}
+pub async fn refresh() -> Result<Snapshot, String> {
+    let bytes = client(10)?
+        .get(format!("{BASE}/tags"))
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|_| OFFLINE)?
+        .bytes()
+        .await
+        .map_err(|_| OFFLINE)?;
+    let data: Value = serde_json::from_slice(&bytes).map_err(|_| OFFLINE)?;
+    let models = data["models"]
+        .as_array()
+        .ok_or(OFFLINE)?
+        .iter()
+        .filter(|v| local(v))
+        .map(|v| {
+            let id = v["name"].as_str().unwrap().to_owned();
+            Model {
+                name: id.clone(),
+                id,
+                source: "provider".into(),
+                input_modalities: vec!["text".into()],
+            }
+        })
+        .collect();
+    Ok(Snapshot {
+        connected: true,
+        identity: Some("127.0.0.1:11434".into()),
+        plan: Some("Local".into()),
+        models,
+        quotas: vec![],
+    })
+}
+
+async fn stream(
+    path: &str,
+    body: Value,
+    seconds: u64,
+    mut event: impl FnMut(Value) -> Result<bool, String>,
+) -> Result<(), String> {
+    let mut response = client(seconds)?
+        .post(format!("{BASE}/{path}"))
+        .header("Content-Type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .map_err(|_| OFFLINE)?;
+    let mut buf = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Conexão interrompida. Confira o Ollama e tente novamente.")?
+    {
+        for part in chunk.split_inclusive(|b| *b == b'\n') {
+            buf.extend_from_slice(part);
+            if buf.len() > 2_000_000 {
+                return Err("Resposta excessiva do Ollama.".into());
+            }
+            if !buf.ends_with(b"\n") {
+                continue;
+            }
+            if handle(&buf, &mut event)? {
+                return Ok(());
+            }
+            buf.clear();
+        }
+    }
+    if !buf.is_empty() && handle(&buf, &mut event)? {
+        return Ok(());
+    }
+    Err("Ollama encerrou a operação sem confirmar.".into())
+}
+fn handle(
+    buf: &[u8],
+    event: &mut impl FnMut(Value) -> Result<bool, String>,
+) -> Result<bool, String> {
+    let v: Value = serde_json::from_slice(buf).map_err(|_| "Resposta inválida do Ollama.")?;
+    if let Some(e) = v["error"].as_str() {
+        return Err(format!("Ollama: {e}"));
+    }
+    event(v)
+}
+fn allowed(id: &str) -> bool {
+    let catalog: Vec<Value> = serde_json::from_str(
+        include_str!("../../../src/shared/local-models.json").trim_start_matches('\u{feff}'),
+    )
+    .expect("catálogo local");
+    catalog.iter().any(|v| v["id"] == id)
+}
+pub async fn pull(model: &str, progress: impl Fn(String)) -> Result<(), String> {
+    if !allowed(model) {
+        return Err("Modelo fora do catálogo.".into());
+    }
+    stream("pull", json!({"model":model,"stream":true}), 14400, |v| {
+        let status = v["status"].as_str().unwrap_or_default();
+        if let Some(total) = v["total"].as_u64().filter(|t| *t > 0) {
+            progress(format!(
+                "Baixando camada · {}%",
+                v["completed"]
+                    .as_u64()
+                    .unwrap_or_default()
+                    .saturating_mul(100)
+                    / total
+            ));
+        } else {
+            progress(
+                match status {
+                    "success" => "Concluído",
+                    "verifying sha256 digest" => "Verificando arquivos",
+                    _ => "Preparando arquivos",
+                }
+                .into(),
+            )
+        }
+        Ok(status == "success")
+    })
+    .await
+}
+
+pub fn guided(state: &State, run_id: &str, model: &str) -> bool {
+    let prefix = format!("Instalação guiada de {model} via Ollama ");
+    let mut messages = state
+        .messages
+        .iter()
+        .filter(|m| m.run_id.as_deref() == Some(run_id));
+    state.runs.iter().any(|r| {
+        r.id == run_id
+            && r.status == "completed"
+            && state.accounts.iter().any(|a| {
+                Some(&a.id) == r.account_id.as_ref()
+                    && matches!(a.provider, Provider::Claude | Provider::Codex)
+            })
+    }) && messages
+        .clone()
+        .any(|m| m.role == "user" && m.text.starts_with(&prefix))
+        && messages.any(|m| m.role == "assistant" && !m.text.trim().is_empty())
+}
+
+pub async fn chat(turn: Turn) -> Result<(), String> {
+    let run = async {
+        if !refresh().await?.models.iter().any(|m| m.id == turn.model) {
+            return Err("Modelo local indisponível. Atualize a conexão.".into());
+        }
+        let prompt = turn
+            .parts
+            .iter()
+            .map(|p| match p {
+                TurnPart::Text(s) => Ok(s.as_str()),
+                _ => Err("O chat local aceita apenas texto."),
+            })
+            .collect::<Result<Vec<_>, _>>()?
+            .join("\n\n");
+        let mut messages: Vec<_> = turn
+            .local_history
+            .iter()
+            .map(|m| json!({"role":m.role,"content":m.text}))
+            .collect();
+        messages.push(json!({"role":"user","content":prompt}));
+        turn.emit(Update::Session(String::new())).await?;
+        let mut reported = false;
+        let mut answered = false;
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let request = stream(
+            "chat",
+            json!({"model":turn.model,"messages":messages,"stream":true}),
+            600,
+            move |v| {
+                tx.send(v.clone()).map_err(|_| "Chat encerrado.")?;
+                Ok(v["done"] == true)
+            },
+        );
+        let receive = async {
+            while let Some(v) = rx.recv().await {
+                let id = v["model"]
+                    .as_str()
+                    .ok_or("Ollama não confirmou o modelo.")?;
+                if !reported || id != turn.model {
+                    turn.report_model(id).await?;
+                    reported = true;
+                }
+                if let Some(s) = v["message"]["content"].as_str().filter(|s| !s.is_empty()) {
+                    turn.emit(Update::Text(s.into())).await?;
+                    answered = true;
+                }
+            }
+            Ok::<_, String>(())
+        };
+        tokio::try_join!(request, receive)?;
+        if !answered {
+            return Err("O modelo não retornou texto.".into());
+        }
+        Ok(())
+    };
+    tokio::select! {_=turn.cancel.cancelled()=>Err("Resposta cancelada.".into()),r=run=>r}
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn catalog_only() {
+        assert!(allowed("mistral:7b"));
+        assert!(!allowed("other:latest"));
+    }
+    #[test]
+    fn skip_remote() {
+        assert!(local(&json!({"name":"qwen2.5:7b"})));
+        assert!(!local(&json!({"name":"x:cloud"})));
+        assert!(!local(&json!({"name":"alias","remote_model":"x"})));
+    }
+}
