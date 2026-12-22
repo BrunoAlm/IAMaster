@@ -6,8 +6,8 @@ Aplicativo Windows para conversar e fazer brainstorm com contas próprias Claude
 
 Em **Modelos e contas → Modelos locais · Instalar**, escolha um modelo e confira o tamanho aproximado e a RAM sugerida. As estimativas variam conforme a quantização, o contexto e os demais programas abertos.
 
-1. Escolha a conta e o modelo de assinatura que orientarão a instalação. Informe RAM, espaço livre e GPU se quiser uma avaliação personalizada. **Pedir orientação** abre uma conversa separada com esses dados e usa a cota da assinatura.
-2. Se necessário, baixe e execute o [instalador oficial do Ollama](https://ollama.com/download/windows). Com o Ollama aberto, clique em **Verificar conexão**.
+1. Escolha a conta e o modelo de assinatura que orientarão a instalação. A tela verifica automaticamente a RAM, a versão do Windows e o espaço para o modelo e o Ollama. Expanda **Hardware detectado** para consultar o processador e a GPU. A compatibilidade é uma estimativa. **Pedir orientação** abre uma conversa separada com esses dados e usa a cota da assinatura.
+2. Se necessário, baixe e execute o [instalador oficial do Ollama](https://ollama.com/download/windows). Com o Ollama aberto, clique em **Atualizar**.
 3. Leia a resposta, clique em **Instalar** e aguarde o download pelo Ollama. Depois, escolha **Usar em nova conversa**.
 
 Para modelos já instalados, basta verificar a conexão e selecionar **Ollama · Local** na conversa. O conector usa a porta local 11434, aceita texto e não requer assinatura para conversar. Modelos de embeddings ou sem suporte a chat podem aparecer na lista e falhar ao responder. Confira a licença de cada modelo antes de usá-lo.
@@ -79,3 +79,12 @@ Executáveis nativos são encontrados no PATH e nas instalações Windows habitu
 O protótipo Electron foi preservado em `src/main`, `tests`, scripts históricos e no commit inicial `b45b4dd`. `npm run legacy:test` verifica seus cenários como referência. Dados e credenciais antigos não são migrados automaticamente; o [registro anterior](docs/etapa-1-desenvolvimento.md) mantém suas evidências. Os comandos principais agora executam Tauri.
 
 Imagens, mensagens por microfone e respostas faladas têm implementação inicial na etapa 2, ainda sem compilação/validação dessas mudanças. O provisionamento dos motores é uma ação explícita em Configurações. Conversação contínua pertence à etapa 3 e não foi iniciada. Nenhuma etapa será declarada concluída sem seus testes reais.
+
+
+## Publicar o aplicativo Windows
+
+O fluxo [Desktop app](.github/workflows/desktop.yml) executa testes e gera o executável, o instalador NSIS e os hashes SHA-256 em pull requests. Para testar manualmente, abra **Actions → Desktop app → Run workflow** com a publicação desmarcada.
+
+Para publicar, atualize a versão em `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` e `src-tauri/tauri.conf.json`. Depois que a alteração estiver na main, execute o fluxo nessa branch e marque a opção de publicação. O GitHub cria a tag da versão no commit testado e gera as notas da release. Uma tag existente bloqueia a publicação.
+
+A assinatura opcional usa a variável `SIGNPATH_ORGANIZATION_ID` e o segredo `SIGNPATH_API_TOKEN`, com o projeto `IAMaster`, a política `release-signing` e as configurações `exe` e `installer`. Sem a variável, os arquivos são publicados sem assinatura.

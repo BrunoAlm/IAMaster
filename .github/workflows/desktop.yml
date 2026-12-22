@@ -1,0 +1,153 @@
+name: Desktop app
+on:
+  pull_request:
+    paths: ['src/**', 'src-tauri/**', 'scripts/**', 'tests/**', '*.json', 'vite.config.ts', '.github/**']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publicar a versão da main no GitHub Releases
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.number }}
+    env:
+      CARGO_BUILD_JOBS: '3'
+      SIGN: ${{ inputs.publish && github.ref == 'refs/heads/main' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+          cache: npm
+      - name: Conferir versão
+        id: version
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version = "([0-9]+\.[0-9]+\.[0-9]+)"$').Matches[0].Groups[1].Value
+          foreach ($file in 'package.json','package-lock.json','src-tauri/tauri.conf.json') {
+            if ((Get-Content $file -Raw | ConvertFrom-Json -AsHashtable).version -ne $version) { throw "Versão divergente em $file" }
+          }
+          if ($env:PUBLISH -eq 'true') {
+            if ($env:GITHUB_REF -ne 'refs/heads/main') { throw 'Publique somente pela main.' }
+            $tags = gh api "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq '.[].ref'
+            if ($LASTEXITCODE -ne 0) { throw 'Falha ao consultar tags.' }
+            if ($tags -contains "refs/tags/v$version") { throw "A tag v$version já existe." }
+          }
+          "VERSION=$version" >> $env:GITHUB_ENV
+          "number=$version" >> $env:GITHUB_OUTPUT
+      - run: npm ci
+      - run: npm run legacy:test
+      - run: npm run build:web
+      - run: cargo test --release --locked --features custom-protocol
+        working-directory: src-tauri
+      - name: Gerar aplicativo e instalador NSIS
+        run: |
+          npm run bundle
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          git diff --exit-code -- src-tauri/Cargo.lock
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item src-tauri/target/release/iamaster.exe IAMaster.exe
+          Copy-Item "src-tauri/target/release/bundle/nsis/IAMaster_$($env:VERSION)_x64-setup.exe" IAMaster-Setup.exe
+      - uses: actions/upload-artifact@v4
+        if: env.SIGN == 'true'
+        id: exe
+        with:
+          name: unsigned-exe
+          path: IAMaster.exe
+      - name: Assinar aplicativo
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: IAMaster
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: exe
+          github-artifact-id: ${{ steps.exe.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(env.VERSION) }}
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed-exe
+      - name: Recompilar instalador com o executável assinado
+        if: env.SIGN == 'true'
+        run: |
+          Copy-Item signed-exe/IAMaster.exe IAMaster.exe -Force
+          Copy-Item IAMaster.exe src-tauri/target/release/iamaster.exe -Force
+          $compiler = Get-Item "$env:LOCALAPPDATA/tauri/NSIS-*/makensis.exe" | Select-Object -First 1
+          & $compiler.FullName /V2 src-tauri/target/release/nsis/x64/installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item src-tauri/target/release/nsis/x64/nsis-output.exe IAMaster-Setup.exe -Force
+      - uses: actions/upload-artifact@v4
+        if: env.SIGN == 'true'
+        id: installer
+        with:
+          name: unsigned-installer
+          path: IAMaster-Setup.exe
+      - name: Assinar instalador
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: IAMaster
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.installer.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(env.VERSION) }}
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed-installer
+      - name: Validar assinaturas
+        if: env.SIGN == 'true'
+        run: |
+          Copy-Item signed-installer/IAMaster-Setup.exe IAMaster-Setup.exe -Force
+          foreach ($file in 'IAMaster.exe','IAMaster-Setup.exe') {
+            if ((Get-AuthenticodeSignature $file).Status -ne 'Valid') { throw "Assinatura inválida em $file" }
+          }
+      - name: Calcular SHA-256
+        run: |
+          Get-FileHash IAMaster.exe,IAMaster-Setup.exe | ForEach-Object {
+            "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)"
+          } | Set-Content SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IAMaster
+          if-no-files-found: error
+          path: |
+            IAMaster.exe
+            IAMaster-Setup.exe
+            SHA256SUMS.txt
+
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    concurrency: iamaster-release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: IAMaster
+      - name: Publicar versão
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          sha256sum --check SHA256SUMS.txt
+          gh release create "v$VERSION" IAMaster.exe IAMaster-Setup.exe SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --title "IAMaster v$VERSION" --generate-notes --latest

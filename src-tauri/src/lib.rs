@@ -10,6 +10,20 @@ pub mod voice;
 use tauri::{Emitter, Manager};
 
 #[tauri::command]
+async fn pc_hardware(window: tauri::WebviewWindow) -> Result<serde_json::Value, String> {
+    if window.label() != "main" { return Err("Janela não autorizada.".into()); }
+    let root = std::env::var_os("SystemRoot").ok_or("Windows indisponível.")?;
+    let shell = std::path::PathBuf::from(root).join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let mut command = tokio::process::Command::new(shell);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000);
+    command.kill_on_drop(true).args(["-NoProfile", "-NonInteractive", "-Command", include_str!("hardware.ps1")]);
+    let output = tokio::time::timeout(std::time::Duration::from_secs(15), command.output())
+        .await.map_err(|_| "Tempo de leitura excedido.")?.map_err(|_| "PowerShell indisponível.")?;
+    serde_json::from_slice(&output.stdout).map_err(|_| "Falha na leitura do hardware.".into())
+}
+
+#[tauri::command]
 async fn ollama_download(window: tauri::WebviewWindow) -> Result<(), String> {
     if window.label() != "main" { return Err("Janela não autorizada.".into()); }
     open::that("https://ollama.com/download/windows").map_err(|_| "Abra https://ollama.com/download/windows".into())
@@ -86,7 +100,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![ollama_install, ollama_download, iamaster_command, iamaster_media_import, iamaster_media_read])
+        .invoke_handler(tauri::generate_handler![pc_hardware, ollama_install, ollama_download, iamaster_command, iamaster_media_import, iamaster_media_read])
         .build(tauri::generate_context!())
         .expect("Não foi possível iniciar IAMaster")
         .run(|handle, event| {

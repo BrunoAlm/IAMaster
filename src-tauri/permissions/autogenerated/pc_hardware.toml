@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pc-hardware"
+description = "Enables the pc_hardware command without any pre-configured scope."
+commands.allow = ["pc_hardware"]
+
+[[permission]]
+identifier = "deny-pc-hardware"
+description = "Denies the pc_hardware command without any pre-configured scope."
+commands.deny = ["pc_hardware"]

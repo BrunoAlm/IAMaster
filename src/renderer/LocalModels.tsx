@@ -1,4 +1,6 @@
-﻿import { useState } from 'react';
+﻿import { Hint } from './Hint';
+import { assess, memory, gb, type Hardware } from '../shared/hardware';
+import { useState, useEffect } from 'react';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { Command, Conversation, Reply, State } from '../shared/contracts';
 import catalog from '../shared/local-models.json';
@@ -20,7 +22,27 @@ export function LocalModels({ state, chat, open, close, command, connect, useMod
     .flatMap((a) => a.models.map((m) => ({ key: a.id + '/' + m.id, a, m })));
   const [choice, choose] = useState('');
   const [index, pick] = useState(0);
-  const [specs, setSpecs] = useState('');
+  const [pc, setPC] = useState<Hardware | null>(null);
+  const [scan, setScan] = useState(0);
+  const [reading, setReading] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setReading(true);
+    invoke<Hardware>('pc_hardware')
+      .then((data) => {
+        if (active) setPC(data);
+      })
+      .catch(() => {
+        if (active) setPC(null);
+      })
+      .finally(() => {
+        if (active) setReading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, scan]);
   const [guide, setGuide] = useState<{ id: string; key: string }>();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -36,7 +58,25 @@ export function LocalModels({ state, chat, open, close, command, connect, useMod
     options[0];
   const model = catalog[index];
   const installed = local?.models.some((m) => m.id === model.id);
-  const key = JSON.stringify([selected?.key, index, specs]);
+  const size = model.mb < 1000 ? model.mb + ' MB' : gb(model.mb * 1e6);
+  const verdict = pc
+    ? assess(pc, model, !!local?.connected, !!installed && !!local?.connected)
+    : null;
+  const specs = pc
+    ? [
+        pc.os,
+        pc.cpu,
+        pc.gpu,
+        memory(pc) + ' RAM',
+        pc.models && gb(pc.models.free) + ' livres para modelos',
+        pc.app && gb(pc.app.free) + ' livres para o Ollama',
+        verdict?.title,
+        verdict?.reason,
+      ]
+        .filter(Boolean)
+        .join(', ')
+    : 'desconhecida';
+  const key = JSON.stringify([selected?.key, index]);
   const run = state.runs.find((r) => r.conversationId === guide?.id);
   const answer = state.messages.find((m) => m.runId === run?.id && m.role === 'assistant');
   const pending = run?.status === 'running' || run?.status === 'queued';
@@ -59,6 +99,7 @@ export function LocalModels({ state, chat, open, close, command, connect, useMod
     }
   }
   async function refresh() {
+    setScan((n) => n + 1);
     const id =
       local?.id ??
       (
@@ -78,7 +119,7 @@ export function LocalModels({ state, chat, open, close, command, connect, useMod
       id,
       selection: { provider: a.provider, accountId: a.id, model: m.id },
     });
-    const text = `Instalação guiada de ${model.id} via Ollama no IAMaster para Windows. Uso: ${model.use}. Download aproximado: ${model.size}. RAM recomendada: ${model.ram} GB. Configuração informada: ${specs.trim() || 'desconhecida'}. Ollama: ${local?.connected ? 'conectado' : 'não confirmado'}. Em até 150 palavras, avalie se cabe no PC, indique como conferir RAM e espaço livre se faltarem dados e oriente os passos: baixar e abrir o Ollama oficial se necessário, clicar em Verificar conexão, Instalar e testar um chat de texto. Sugira alternativa leve se necessário. Não execute comandos nem presuma acesso ao PC.`;
+    const text = `Instalação guiada de ${model.id} via Ollama no IAMaster para Windows. Uso: ${model.use}. Download aproximado: ${size}. RAM recomendada: ${model.ram} GB. Configuração informada: ${specs.trim() || 'desconhecida'}. Ollama: ${local?.connected ? 'conectado' : 'não confirmado'}. Em até 150 palavras, avalie se cabe no PC, indique como conferir RAM e espaço livre se faltarem dados e oriente os passos: baixar e abrir o Ollama oficial se necessário, clicar em Atualizar, Instalar e testar um chat de texto. Sugira alternativa leve se necessário. Não execute comandos nem presuma acesso ao PC.`;
     await execute({ type: 'send', input: { conversationId: id, text } });
     setGuide({ id, key });
   }
@@ -102,18 +143,33 @@ export function LocalModels({ state, chat, open, close, command, connect, useMod
         <button className="modal-close icon-button" onClick={close} aria-label="Fechar">
           ×
         </button>
-        <div className="eyebrow">OLLAMA · CHAT DE TEXTO</div>
         <h2>Modelos locais</h2>
-        <p>
-          Use modelos abertos sem assinatura no chat. Para instalar, peça orientação à sua
-          assinatura. Se já usa o Ollama, verifique a conexão para importar seus modelos.
-        </p>
-        <button className="outline-button" disabled={busy} onClick={() => void task(refresh)}>
-          Verificar conexão
-        </button>{' '}
-        {local?.connected ? 'Conectado · ' + local.models.length + ' modelos' : local?.problem}
+        <div className="pc-row">
+          <span>
+            Ollama · {local?.connected ? 'Conectado' : pc?.ollama ? 'Detectado' : 'Sem conexão'}
+          </span>
+          <div>
+            {!local?.connected && !pc?.ollama && !reading && (
+              <button
+                className="pc-link"
+                disabled={busy}
+                onClick={() => void task(() => invoke('ollama_download'))}
+              >
+                Baixar Ollama ↗
+              </button>
+            )}
+            <button
+              className="pc-link"
+              disabled={busy || reading}
+              onClick={() => void task(refresh)}
+            >
+              ↻ Atualizar
+            </button>
+          </div>
+        </div>
+        {local?.problem && !local.connected && <small>{local.problem}</small>}
         <label>
-          1 · Modelo para instalar
+          Modelo
           <select
             disabled={busy || pending}
             value={index}
@@ -130,13 +186,53 @@ export function LocalModels({ state, chat, open, close, command, connect, useMod
             ))}
           </select>
         </label>
-        <strong>
-          ≈ {model.size} em disco · {model.ram} GB de RAM recomendados
-        </strong>
-        <p>
-          Reserve espaço extra para o Ollama e arquivos temporários. A memória varia com o contexto.
-          CPU compatível ou GPU. Internet necessária para baixar.
-        </p>
+        <div className="pc-summary">
+          <div className="pc-row">
+            <strong
+              role="status"
+              className={!reading && verdict?.title === 'Compatível' ? 'pc-ok' : 'pc-review'}
+            >
+              {reading
+                ? 'Analisando seu PC…'
+                : verdict?.title === 'Compatível'
+                  ? '✓ Compatível'
+                  : (verdict?.title ?? 'Leitura indisponível')}
+            </strong>
+            <Hint label="Como avaliamos a compatibilidade">
+              Estimativa pela versão do Windows, RAM instalada e espaço em disco. O Ollama precisa
+              de 4 GB adicionais. O desempenho depende da CPU, da GPU e do contexto. Não é um teste
+              de execução.
+            </Hint>
+          </div>
+          {!reading && verdict?.reason && <div className="pc-reason">{verdict.reason}</div>}
+          {!reading && !pc && <small>Use Atualizar para tentar novamente.</small>}
+          <div className="pc-metrics">
+            <div>
+              <small>RAM instalada</small>
+              <b>{pc ? memory(pc) : '—'}</b>
+              <small>{model.ram} GB sugeridos</small>
+            </div>
+            <div>
+              <small>Disco livre {pc?.models?.drive}</small>
+              <b>{pc?.models ? gb(pc.models.free) : '—'}</b>
+              <small>{size} de modelo</small>
+            </div>
+          </div>
+          {pc && (
+            <details>
+              <summary>Hardware detectado</summary>
+              <div>
+                {pc.os} · {pc.cpu || 'CPU não identificada'}
+              </div>
+              <div>{pc.gpu || 'GPU não identificada'}</div>
+              {pc.app && (
+                <div>
+                  Ollama · {gb(pc.app.free)} livres em {pc.app.drive}
+                </div>
+              )}
+            </details>
+          )}
+        </div>
         {installed && local?.connected ? (
           <button className="primary-button" onClick={() => useModel(model.id)}>
             Usar em nova conversa
@@ -149,41 +245,25 @@ export function LocalModels({ state, chat, open, close, command, connect, useMod
               </button>
             ) : (
               <>
-                <label>
-                  2 · Quem vai orientar a instalação
-                  <select
-                    disabled={busy || pending}
-                    value={selected.key}
-                    onChange={(e) => choose(e.target.value)}
-                  >
-                    {options.map((o) => (
-                      <option key={o.key} value={o.key}>
-                        {o.a.name} · {o.m.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Configuração do PC (opcional)
-                  <input
-                    disabled={busy || pending}
-                    maxLength={160}
-                    value={specs}
-                    onChange={(e) => setSpecs(e.target.value)}
-                    placeholder="Ex.: 16 GB RAM, 30 GB livres, sem GPU dedicada"
-                  />
-                </label>
-                <p>
-                  Envia os dados acima e o estado da conexão à assinatura em uma nova conversa.
-                  Consome a cota da conta.
-                </p>
-                <button
-                  className="outline-button"
+                <div className="pc-row">
+                  <label htmlFor="local-guide-model">Assistente de instalação</label>
+                  <Hint label="Sobre a orientação">
+                    A assinatura recebe o modelo escolhido, o resumo do hardware e o estado do
+                    Ollama em uma conversa separada. Nenhum comando é executado pelo assistente.
+                  </Hint>
+                </div>
+                <select
+                  id="local-guide-model"
                   disabled={busy || pending}
-                  onClick={() => void task(ask)}
+                  value={selected.key}
+                  onChange={(e) => choose(e.target.value)}
                 >
-                  {pending ? 'Consultando…' : 'Pedir orientação'}
-                </button>
+                  {options.map((o) => (
+                    <option key={o.key} value={o.key}>
+                      {o.a.name} · {o.m.name}
+                    </option>
+                  ))}
+                </select>
                 {guide?.key === key && (
                   <div className="local-guide" role="status">
                     {answer?.text}
@@ -193,27 +273,36 @@ export function LocalModels({ state, chat, open, close, command, connect, useMod
                         : '')}
                   </div>
                 )}
+                {!ready && (
+                  <small className="pc-note">
+                    Envia o resumo do PC e usa a cota da assinatura.
+                  </small>
+                )}
+                {ready && !local?.connected && (
+                  <small className="pc-note">
+                    Abra o Ollama e clique em Atualizar para instalar.
+                  </small>
+                )}
+                {ready ? (
+                  <button
+                    className="primary-button"
+                    disabled={busy || reading || !local?.connected || verdict?.blocked}
+                    onClick={() => void task(install)}
+                  >
+                    Instalar · {size}
+                  </button>
+                ) : (
+                  <button
+                    className="primary-button"
+                    disabled={busy || pending || reading}
+                    onClick={() => void task(ask)}
+                  >
+                    {pending ? 'Consultando…' : 'Pedir orientação'}
+                  </button>
+                )}
               </>
             )}
-            <p>
-              3 · Instale e abra o Ollama, depois verifique a conexão. Leia a orientação antes de
-              baixar o modelo.
-            </p>
-            <button
-              className="outline-button"
-              disabled={busy}
-              onClick={() => void task(() => invoke('ollama_download'))}
-            >
-              Baixar Ollama para Windows ↗
-            </button>{' '}
-            <button
-              className="primary-button"
-              disabled={busy || !ready || !local?.connected}
-              onClick={() => void task(install)}
-            >
-              Instalar {model.id}
-            </button>
-            <p role="status">{status}</p>
+            {status && <div role="status">{status}</div>}
           </>
         )}
         {error && <div role="alert">{error}</div>}
