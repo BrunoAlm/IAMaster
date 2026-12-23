@@ -1,6 +1,6 @@
 {
   "name": "iamaster",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Chat desktop local para contas Claude e Codex",
   "type": "module",
@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",
+    "lucide-react": "1.95.0",
     "react": "19.2.5",
     "react-dom": "19.2.5"
   },

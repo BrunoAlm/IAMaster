@@ -1,3 +1,4 @@
+import {AudioLines} from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import type { Conversation, Reply, State, VoiceSession, VoiceStopReason, VoiceTurn } from '../shared/contracts';
 import { importVoice, mediaCommand, readMedia } from './desktop';
@@ -188,7 +189,7 @@ export function VoiceConversation({ chat, actions, onActiveChange, resyncDraft }
   if (!session) {
     return <div className="voice-panel idle">
       {!confirming ? <>
-        <button className="outline-button" disabled={!chat.model} title={chat.model ? 'Brainstorm por voz, sem clicar em Enviar' : 'Escolha um modelo primeiro'} onClick={() => setConfirming(true)}>◉ Conversar por voz</button>
+        <button className="outline-button" disabled={!chat.model} title={chat.model ? 'Brainstorm por voz, sem clicar em Enviar' : 'Escolha um modelo primeiro'} onClick={() => setConfirming(true)} aria-label="Conversar por voz"><AudioLines/> Voz</button>
         {lastSession?.endReason && lastSession.endReason !== 'user' && <small role="status">Última sessão encerrada: {({ 'chat-change': 'troca de conversa', 'window-closed': 'janela fechada', suspended: 'computador suspenso', locked: 'Windows bloqueado', 'device-lost': 'microfone desconectado', 'app-closed': 'aplicativo fechado', error: 'falha' } as Record<string, string>)[lastSession.endReason] ?? lastSession.endReason}. Reative quando quiser.</small>}
       </> : <div className="voice-confirm" role="dialog" aria-label="Ativar conversa por voz">
         <strong>Conversar por voz com {names[chat.provider]} · {chat.model}</strong>

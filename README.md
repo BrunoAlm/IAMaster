@@ -4,11 +4,13 @@ Aplicativo Windows para conversar e fazer brainstorm com contas próprias Claude
 
 ## Modelos locais
 
-Em **Modelos e contas → Modelos locais · Instalar**, escolha um modelo e confira o tamanho aproximado e a RAM sugerida. As estimativas variam conforme a quantização, o contexto e os demais programas abertos.
+Abra **Modelos locais** na barra lateral e escolha um modelo. A tela estima a compatibilidade com o Windows, a RAM instalada e o espaço em disco. Expanda **Hardware detectado** para consultar o processador e a GPU.
 
-1. Escolha a conta e o modelo de assinatura que orientarão a instalação. A tela verifica automaticamente a RAM, a versão do Windows e o espaço para o modelo e o Ollama. Expanda **Hardware detectado** para consultar o processador e a GPU. A compatibilidade é uma estimativa. **Pedir orientação** abre uma conversa separada com esses dados e usa a cota da assinatura.
+1. Escolha uma assinatura em **Assistente de instalação**. Pergunte sobre desempenho, tire dúvidas ou use **Instale para mim**. Cada mensagem compartilha o resumo do PC e o estado do Ollama com a assinatura e usa sua cota. O histórico fica separado por modelo local, conta e modelo de assinatura.
 2. Se necessário, baixe e execute o [instalador oficial do Ollama](https://ollama.com/download/windows). Com o Ollama aberto, clique em **Atualizar**.
-3. Leia a resposta, clique em **Instalar** e aguarde o download pelo Ollama. Depois, escolha **Usar em nova conversa**.
+3. Confira o nome e o tamanho do modelo e clique em **Confirmar instalação**. O IAMaster solicita o download ao Ollama. Quando terminar, escolha **Usar em nova conversa**.
+
+Em **Explorar modelos**, pesquise por nome ou uso e ordene por populares ou recentes. O catálogo consulta as páginas públicas da biblioteca do Ollama a cada 24 horas ao abrir a tela, com atualização manual e cópia local para uso offline. **Encontrar meu modelo** salva suas preferências neste PC e filtra sugestões por objetivo, tamanho, memória e disco. As estimativas usam o número de parâmetros e podem variar com a quantização. O chat de instalação envia o perfil e sugestões à assinatura junto com sua pergunta.
 
 Para modelos já instalados, basta verificar a conexão e selecionar **Ollama · Local** na conversa. O conector usa a porta local 11434, aceita texto e não requer assinatura para conversar. Modelos de embeddings ou sem suporte a chat podem aparecer na lista e falhar ao responder. Confira a licença de cada modelo antes de usá-lo.
 
@@ -85,6 +87,8 @@ Imagens, mensagens por microfone e respostas faladas têm implementação inicia
 
 O fluxo [Desktop app](.github/workflows/desktop.yml) executa testes e gera o executável, o instalador NSIS e os hashes SHA-256 em pull requests. Para testar manualmente, abra **Actions → Desktop app → Run workflow** com a publicação desmarcada.
 
-Para publicar, atualize a versão em `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` e `src-tauri/tauri.conf.json`. Depois que a alteração estiver na main, execute o fluxo nessa branch e marque a opção de publicação. O GitHub cria a tag da versão no commit testado e gera as notas da release. Uma tag existente bloqueia a publicação.
+Para publicar, atualize a versão em `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` e `src-tauri/tauri.conf.json`. O push na main com alteração de `src-tauri/tauri.conf.json` dispara a publicação. Para repetir uma tentativa, execute o fluxo nessa branch com publicação ativada. O GitHub cria a tag da versão no commit testado e gera as notas da release. Uma tag existente bloqueia a publicação.
 
-A assinatura opcional usa a variável `SIGNPATH_ORGANIZATION_ID` e o segredo `SIGNPATH_API_TOKEN`, com o projeto `IAMaster`, a política `release-signing` e as configurações `exe` e `installer`. Sem a variável, os arquivos são publicados sem assinatura.
+A assinatura opcional usa a variável `SIGNPATH_ORGANIZATION_ID` e o segredo `SIGNPATH_API_TOKEN`, com o projeto `IAMaster`, a política `release-signing` e as configurações `exe` e `installer`. Sem a variável, os arquivos são publicados sem Authenticode.
+
+A assinatura do atualizador é independente e obrigatória. A etapa final usa o segredo `TAURI_SIGNING_PRIVATE_KEY` para assinar o instalador e a versão no manifesto `latest.json`. Mantenha uma cópia segura da chave privada fora do repositório. A partir da v0.4.0 o aplicativo instalado no Windows x64 consulta a última release ao abrir, verifica a assinatura e reinicia após instalar uma versão mais nova. A versão atual aparece ao lado de Configurações. Builds de desenvolvimento e sessões com `IAMASTER_DATA_DIR` não se atualizam.

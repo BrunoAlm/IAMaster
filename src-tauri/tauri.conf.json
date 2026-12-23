@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "IAMaster",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "identifier": "com.iamaster.desktop",
   "build": {
     "beforeDevCommand": "npm run dev:web",
@@ -26,6 +26,14 @@
       "csp": "default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'",
       "devCsp": "default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src ipc: http://ipc.localhost http://localhost:1420 ws://localhost:1420 ws://127.0.0.1:1420; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'",
       "capabilities": ["main"]
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/BrunoAlm/IAMaster/releases/latest/download/latest.json"],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdGODkzMzRDMUFEM0E2RDMKUldUVHB0TWFURE9KZjNxZWtIQkpGb1doclNnQWpOUlBaNk1kdUdtUmhHVUNBMGJ1RU0yLzB4SDcK",
+      "requireSignedVersion": true,
+      "windows": { "installMode": "passive" }
     }
   },
   "bundle": {

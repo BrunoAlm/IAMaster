@@ -113,7 +113,7 @@ fn allowed(id: &str) -> bool {
 }
 pub async fn pull(model: &str, progress: impl Fn(String)) -> Result<(), String> {
     if !allowed(model) {
-        return Err("Modelo fora do catálogo.".into());
+        crate::catalog::ollama_size(model.to_owned()).await?;
     }
     stream("pull", json!({"model":model,"stream":true}), 14400, |v| {
         let status = v["status"].as_str().unwrap_or_default();

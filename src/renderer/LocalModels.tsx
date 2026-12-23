@@ -1,9 +1,25 @@
-﻿import { Hint } from './Hint';
+import { guidePrompt, guideThread, userQuestion } from '../shared/guide';
+import './guide.css';
+import { DialogHeader, Status } from './Controls';
+import {
+  HardDrive,
+  MemoryStick,
+  RefreshCw,
+  ExternalLink,
+  Download,
+  CircleCheck,
+  CircleAlert,
+  ArrowUp,
+  Square,
+  MessageCircle,
+  Sparkles,
+} from 'lucide-react';
+import { Hint } from './Hint';
 import { assess, memory, gb, type Hardware } from '../shared/hardware';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { Command, Conversation, Reply, State } from '../shared/contracts';
-import catalog from '../shared/local-models.json';
+import { Discovery, useDiscovery } from './Discovery';
 
 type Props = {
   state: State;
@@ -21,7 +37,7 @@ export function LocalModels({ state, chat, open, close, command, connect, useMod
     .filter((a) => a.provider !== 'ollama' && a.connected)
     .flatMap((a) => a.models.map((m) => ({ key: a.id + '/' + m.id, a, m })));
   const [choice, choose] = useState('');
-  const [index, pick] = useState(0);
+  const [explore, show] = useState(false);
   const [pc, setPC] = useState<Hardware | null>(null);
   const [scan, setScan] = useState(0);
   const [reading, setReading] = useState(false);
@@ -43,9 +59,12 @@ export function LocalModels({ state, chat, open, close, command, connect, useMod
       active = false;
     };
   }, [open, scan]);
-  const [guide, setGuide] = useState<{ id: string; key: string }>();
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const log = useRef<HTMLDivElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const [download, setDownload] = useState<{ id: string; label: string }>();
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState('');
+
   const [error, setError] = useState('');
   const selected =
     options.find((o) => o.key === choice) ??
@@ -56,7 +75,16 @@ export function LocalModels({ state, chat, open, close, command, connect, useMod
         (!chat.accountId || chat.accountId === o.a.id),
     ) ??
     options[0];
-  const model = catalog[index];
+  const discovery = useDiscovery(
+    open,
+    pc,
+    !!local?.connected,
+    local?.models.map((m) => m.id) ?? [],
+  );
+  const model = discovery.selected;
+  useEffect(() => {
+    if (!open) show(false);
+  }, [open]);
   const installed = local?.models.some((m) => m.id === model.id);
   const size = model.mb < 1000 ? model.mb + ' MB' : gb(model.mb * 1e6);
   const verdict = pc
@@ -76,11 +104,42 @@ export function LocalModels({ state, chat, open, close, command, connect, useMod
         .filter(Boolean)
         .join(', ')
     : 'desconhecida';
-  const key = JSON.stringify([selected?.key, index]);
-  const run = state.runs.find((r) => r.conversationId === guide?.id);
-  const answer = state.messages.find((m) => m.runId === run?.id && m.role === 'assistant');
+  const key = JSON.stringify([selected?.key, model.id]);
+  const draft = drafts[key] ?? '';
+  const id = selected && guideThread(state, selected.a.id, selected.m.id, model.id);
+  const messages = id ? state.messages.filter((m) => m.conversationId === id) : [];
+  const runs = id ? state.runs.filter((r) => r.conversationId === id) : [];
+  const run = runs.at(-1);
   const pending = run?.status === 'running' || run?.status === 'queued';
-  const ready = guide?.key === key && run?.status === 'completed' && answer?.text.trim();
+  const complete =
+    messages.some(
+      (m) => m.runId === run?.id && m.role === 'user' && userQuestion(m.text) !== m.text,
+    ) &&
+    run?.status === 'completed' &&
+    messages.some((m) => m.runId === run.id && m.role === 'assistant' && m.text.trim());
+  const available = !!installed && !!local?.connected;
+  const canSend = !!selected && !busy && !pending && !reading && !explore;
+  const stuck = useRef(false);
+  useEffect(() => {
+    const el = log.current;
+    if (!el) return;
+    const resize = new ResizeObserver(() => {
+      if (!stuck.current) el.scrollTop = el.scrollHeight;
+    });
+    resize.observe(el);
+    return () => resize.disconnect();
+  }, [open, !!selected]);
+  useEffect(() => {
+    const el = log.current;
+    if (el && !stuck.current) el.scrollTop = el.scrollHeight;
+  }, [messages.at(-1)?.text, pending, open, id, error, download, available]);
+  useEffect(() => {
+    stuck.current = false;
+    if (log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [key, open]);
+  useEffect(() => {
+    if (open && !busy && !pending && id) editor.current?.focus({ preventScroll: true });
+  }, [pending, busy, id]);
   async function execute(c: Command) {
     const r = await command(c);
     if (!r.ok) throw Error(r.error);
@@ -88,7 +147,6 @@ export function LocalModels({ state, chat, open, close, command, connect, useMod
   }
   async function task(fn: () => Promise<void>) {
     setBusy(true);
-    setStatus('');
     setError('');
     try {
       await fn();
@@ -110,26 +168,63 @@ export function LocalModels({ state, chat, open, close, command, connect, useMod
       ).createdId;
     if (id) await execute({ type: 'account.refresh', id });
   }
-  async function ask() {
+  function ask(question: string) {
+    if (!canSend || !question.trim()) return;
     const { a, m, key: chosen } = selected;
     choose(chosen);
-    const id = (await execute({ type: 'conversation.create' })).createdId!;
-    await execute({
-      type: 'conversation.select',
-      id,
-      selection: { provider: a.provider, accountId: a.id, model: m.id },
+    stuck.current = false;
+    void task(async () => {
+      let thread = id;
+      if (!thread) {
+        thread = (await execute({ type: 'conversation.create' })).createdId;
+        if (!thread) throw Error('Não foi possível iniciar o chat.');
+        await execute({
+          type: 'conversation.select',
+          id: thread,
+          selection: { provider: a.provider, accountId: a.id, model: m.id },
+        });
+        await execute({
+          type: 'conversation.rename',
+          id: thread,
+          title: 'Instalação · ' + model.id,
+        });
+      }
+      const summary = `${
+        discovery.profile
+          ? 'Perfil: ' +
+            discovery.description +
+            '. Sugestões estimadas do catálogo: ' +
+            discovery.ranked
+              .slice(0, 4)
+              .map((r) => r.m.id)
+              .join(', ') +
+            '. '
+          : ''
+      }Uso: ${model.use}. Download: ${size}. RAM recomendada: ${model.ram} GB. PC: ${specs}. Ollama: ${local?.connected ? 'conectado' : 'não confirmado'}. Modelo: ${available ? 'instalado' : 'instalação não confirmada'}. ${download?.id === model.id ? download.label : ''}`;
+      const result = await command({
+        type: 'send',
+        input: { conversationId: thread, text: guidePrompt(model.id, summary, question.trim()) },
+      });
+      if (!result.ok) {
+        throw new Error(result.error);
+      }
+      setDrafts((old) => ({ ...old, [key]: '' }));
     });
-    const text = `Instalação guiada de ${model.id} via Ollama no IAMaster para Windows. Uso: ${model.use}. Download aproximado: ${size}. RAM recomendada: ${model.ram} GB. Configuração informada: ${specs.trim() || 'desconhecida'}. Ollama: ${local?.connected ? 'conectado' : 'não confirmado'}. Em até 150 palavras, avalie se cabe no PC, indique como conferir RAM e espaço livre se faltarem dados e oriente os passos: baixar e abrir o Ollama oficial se necessário, clicar em Atualizar, Instalar e testar um chat de texto. Sugira alternativa leve se necessário. Não execute comandos nem presuma acesso ao PC.`;
-    await execute({ type: 'send', input: { conversationId: id, text } });
-    setGuide({ id, key });
   }
   async function install() {
-    setStatus('Iniciando download…');
+    if (!complete || !run || !local?.connected || verdict?.blocked || busy || available) return;
+    const update = (label: string) => setDownload({ id: model.id, label });
+    update('Iniciando download…');
     const progress = new Channel<string>();
-    progress.onmessage = setStatus;
-    await invoke('ollama_install', { model: model.id, guideRun: run?.id, progress });
+    progress.onmessage = update;
+    try {
+      await invoke('ollama_install', { model: model.id, guideRun: run.id, progress });
+      update('Download concluído. Atualize a conexão se o modelo não aparecer.');
+    } catch (e) {
+      update('Download interrompido.');
+      throw e;
+    }
     await refresh();
-    setStatus('Download concluído. Atualizando modelos…');
   }
   if (!open) return null;
   return (
@@ -140,172 +235,324 @@ export function LocalModels({ state, chat, open, close, command, connect, useMod
         aria-modal="true"
         aria-label="Modelos locais"
       >
-        <button className="modal-close icon-button" onClick={close} aria-label="Fechar">
-          ×
-        </button>
-        <h2>Modelos locais</h2>
-        <div className="pc-row">
-          <span>
-            Ollama · {local?.connected ? 'Conectado' : pc?.ollama ? 'Detectado' : 'Sem conexão'}
-          </span>
-          <div>
-            {!local?.connected && !pc?.ollama && !reading && (
-              <button
-                className="pc-link"
-                disabled={busy}
-                onClick={() => void task(() => invoke('ollama_download'))}
-              >
-                Baixar Ollama ↗
-              </button>
-            )}
-            <button
-              className="pc-link"
-              disabled={busy || reading}
-              onClick={() => void task(refresh)}
-            >
-              ↻ Atualizar
-            </button>
-          </div>
-        </div>
-        {local?.problem && !local.connected && <small>{local.problem}</small>}
-        <label>
-          Modelo
-          <select
-            disabled={busy || pending}
-            value={index}
-            onChange={(e) => {
-              pick(Number(e.target.value));
-              setStatus('');
-              setError('');
-            }}
-          >
-            {catalog.map((m, i) => (
-              <option key={m.id} value={i}>
-                {m.id} · {m.use}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="pc-summary">
-          <div className="pc-row">
-            <strong
-              role="status"
-              className={!reading && verdict?.title === 'Compatível' ? 'pc-ok' : 'pc-review'}
-            >
-              {reading
-                ? 'Analisando seu PC…'
-                : verdict?.title === 'Compatível'
-                  ? '✓ Compatível'
-                  : (verdict?.title ?? 'Leitura indisponível')}
-            </strong>
-            <Hint label="Como avaliamos a compatibilidade">
-              Estimativa pela versão do Windows, RAM instalada e espaço em disco. O Ollama precisa
-              de 4 GB adicionais. O desempenho depende da CPU, da GPU e do contexto. Não é um teste
-              de execução.
-            </Hint>
-          </div>
-          {!reading && verdict?.reason && <div className="pc-reason">{verdict.reason}</div>}
-          {!reading && !pc && <small>Use Atualizar para tentar novamente.</small>}
-          <div className="pc-metrics">
-            <div>
-              <small>RAM instalada</small>
-              <b>{pc ? memory(pc) : '—'}</b>
-              <small>{model.ram} GB sugeridos</small>
-            </div>
-            <div>
-              <small>Disco livre {pc?.models?.drive}</small>
-              <b>{pc?.models ? gb(pc.models.free) : '—'}</b>
-              <small>{size} de modelo</small>
-            </div>
-          </div>
-          {pc && (
-            <details>
-              <summary>Hardware detectado</summary>
-              <div>
-                {pc.os} · {pc.cpu || 'CPU não identificada'}
-              </div>
-              <div>{pc.gpu || 'GPU não identificada'}</div>
-              {pc.app && (
-                <div>
-                  Ollama · {gb(pc.app.free)} livres em {pc.app.drive}
-                </div>
-              )}
-            </details>
-          )}
-        </div>
-        {installed && local?.connected ? (
-          <button className="primary-button" onClick={() => useModel(model.id)}>
-            Usar em nova conversa
-          </button>
-        ) : (
-          <>
-            {!options.length ? (
-              <button className="outline-button" onClick={connect}>
-                Conectar assinatura para orientação
-              </button>
+        <DialogHeader title="Modelos locais" close={close} icon={Download} />
+        <div className="install-layout">
+          <div className="install-specs">
+            {explore ? (
+              <>
+                {discovery.checking && <small role="status">Verificando download…</small>}
+                <Discovery
+                  d={discovery}
+                  done={() => {
+                    show(false);
+                    setError('');
+                  }}
+                />
+              </>
             ) : (
               <>
-                <div className="pc-row">
-                  <label htmlFor="local-guide-model">Assistente de instalação</label>
-                  <Hint label="Sobre a orientação">
-                    A assinatura recebe o modelo escolhido, o resumo do hardware e o estado do
-                    Ollama em uma conversa separada. Nenhum comando é executado pelo assistente.
-                  </Hint>
-                </div>
-                <select
-                  id="local-guide-model"
+                <button
+                  className="discover-item profile-card"
                   disabled={busy || pending}
-                  value={selected.key}
-                  onChange={(e) => choose(e.target.value)}
+                  onClick={() => show(true)}
                 >
-                  {options.map((o) => (
-                    <option key={o.key} value={o.key}>
-                      {o.a.name} · {o.m.name}
-                    </option>
-                  ))}
-                </select>
-                {guide?.key === key && (
-                  <div className="local-guide" role="status">
-                    {answer?.text}
-                    {run?.error ||
-                      (['cancelled', 'interrupted'].includes(run?.status ?? '')
-                        ? ' Guia interrompido. Tente novamente.'
-                        : '')}
+                  <Sparkles />
+                  <span>
+                    Explorar modelos
+                    <small>
+                      {discovery.description || 'Pesquisar ou encontrar o ideal para seu uso'}
+                    </small>
+                  </span>
+                </button>
+                <div className="discover-bar">
+                  <strong>{model.id}</strong>
+                  <small>{model.use}</small>
+                </div>
+                <div className="pc-summary">
+                  <div className="pc-row">
+                    <strong
+                      role="status"
+                      className={
+                        !reading && verdict?.title === 'Compatível' ? 'pc-ok' : 'pc-review'
+                      }
+                    >
+                      {reading ? (
+                        'Analisando seu PC…'
+                      ) : verdict?.title === 'Compatível' ? (
+                        <>
+                          {' '}
+                          <CircleCheck />
+                          Compatível
+                        </>
+                      ) : (
+                        <>
+                          <CircleAlert />
+                          {verdict?.title ?? 'Leitura indisponível'}
+                        </>
+                      )}
+                    </strong>
+                    <Hint label="Como avaliamos a compatibilidade">
+                      Estimativa pela versão do Windows, RAM instalada e espaço em disco. O Ollama
+                      precisa de 4 GB adicionais. O desempenho depende da CPU, da GPU e do contexto.
+                      Não é um teste de execução.
+                    </Hint>
                   </div>
+                  {!reading && verdict?.reason && <div className="pc-reason">{verdict.reason}</div>}
+                  {!reading && !pc && <small>Use Atualizar para tentar novamente.</small>}
+                  <div className="pc-metrics">
+                    <div>
+                      <small>
+                        <MemoryStick />
+                        RAM instalada
+                      </small>
+                      <b>{pc ? memory(pc) : '—'}</b>
+                      <small>{model.ram} GB sugeridos</small>
+                    </div>
+                    <div>
+                      <small>
+                        <HardDrive />
+                        Disco livre {pc?.models?.drive}
+                      </small>
+                      <b>{pc?.models ? gb(pc.models.free) : '—'}</b>
+                      <small>{size} de modelo</small>
+                    </div>
+                  </div>
+                  {pc && (
+                    <details>
+                      <summary>Hardware detectado</summary>
+                      <div>
+                        {pc.os} · {pc.cpu || 'CPU não identificada'}
+                      </div>
+                      <div>{pc.gpu || 'GPU não identificada'}</div>
+                      {pc.app && (
+                        <div>
+                          Ollama · {gb(pc.app.free)} livres em {pc.app.drive}
+                        </div>
+                      )}
+                    </details>
+                  )}
+                </div>
+                <div className="pc-row runtime">
+                  <Status active={!!local?.connected}>
+                    {local?.connected
+                      ? 'Ollama conectado'
+                      : pc?.ollama
+                        ? 'Ollama detectado'
+                        : 'Ollama offline'}
+                  </Status>
+                  <div>
+                    {!local?.connected && !pc?.ollama && !reading && (
+                      <button
+                        className="pc-link"
+                        disabled={busy}
+                        onClick={() => void task(() => invoke('ollama_download'))}
+                      >
+                        Baixar Ollama <ExternalLink />
+                      </button>
+                    )}
+                    <button
+                      className="pc-link"
+                      disabled={busy || reading}
+                      onClick={() => void task(refresh)}
+                    >
+                      <RefreshCw /> Atualizar
+                    </button>
+                  </div>
+                </div>
+                {local?.problem && !local.connected && <small>{local.problem}</small>}
+                {download?.id === model.id && !available && !busy && (
+                  <small role="status">{download.label}</small>
                 )}
-                {!ready && (
-                  <small className="pc-note">
-                    Envia o resumo do PC e usa a cota da assinatura.
-                  </small>
-                )}
-                {ready && !local?.connected && (
-                  <small className="pc-note">
-                    Abra o Ollama e clique em Atualizar para instalar.
-                  </small>
-                )}
-                {ready ? (
-                  <button
-                    className="primary-button"
-                    disabled={busy || reading || !local?.connected || verdict?.blocked}
-                    onClick={() => void task(install)}
-                  >
-                    Instalar · {size}
-                  </button>
-                ) : (
-                  <button
-                    className="primary-button"
-                    disabled={busy || pending || reading}
-                    onClick={() => void task(ask)}
-                  >
-                    {pending ? 'Consultando…' : 'Pedir orientação'}
+                {available && (
+                  <button className="primary-button" onClick={() => useModel(model.id)}>
+                    Usar em nova conversa
                   </button>
                 )}
               </>
+            )}{' '}
+          </div>
+          <section inert={explore} className="install-chat" aria-label="Chat de instalação">
+            {!options.length ? (
+              <div className="guide-empty">
+                <MessageCircle />
+                <strong>Assistente de instalação</strong>
+                <small>Use sua assinatura para tirar dúvidas e pedir a instalação.</small>
+                <button className="outline-button" onClick={connect}>
+                  Conectar assinatura
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="guide-field">
+                  <div className="pc-row">
+                    <label htmlFor="local-guide-model">Assistente de instalação</label>
+                    <Hint label="Sobre a orientação">
+                      A assinatura recebe o modelo escolhido, o resumo do hardware e o estado do
+                      Ollama em uma conversa separada. Nenhum comando é executado pelo assistente.
+                    </Hint>
+                  </div>
+                  <select
+                    id="local-guide-model"
+                    disabled={busy || pending}
+                    value={selected.key}
+                    onChange={(e) => {
+                      choose(e.target.value);
+                      setError('');
+                    }}
+                  >
+                    {options.map((o) => (
+                      <option key={o.key} value={o.key}>
+                        {o.a.name} · {o.m.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div
+                  className="guide-log"
+                  role="log"
+                  aria-label="Mensagens do assistente"
+                  ref={log}
+                  onScroll={(e) => {
+                    const el = e.currentTarget;
+                    stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight > 60;
+                  }}
+                >
+                  {!messages.length && (
+                    <div className="guide-empty">
+                      <span className="symbol">
+                        <Sparkles />
+                      </span>
+                      <strong>Como posso ajudar?</strong>
+                      <small>Pergunte sobre {model.id} ou peça a instalação.</small>
+                      {!available && (
+                        <button
+                          disabled={!canSend}
+                          onClick={() => ask('Instale o ' + model.id + ' para mim.')}
+                        >
+                          <Download /> Instale para mim
+                        </button>
+                      )}
+                      <button
+                        disabled={!canSend}
+                        onClick={() => ask('Como esse modelo vai rodar no meu PC?')}
+                      >
+                        <MemoryStick /> Vai rodar bem no meu PC?
+                      </button>
+                    </div>
+                  )}
+                  {messages.map((msg) => {
+                    const result = runs.find((r) => r.id === msg.runId);
+                    return (
+                      <div key={msg.id} className={'guide-line ' + msg.role}>
+                        {msg.role === 'user' ? (
+                          userQuestion(msg.text)
+                        ) : (
+                          <>
+                            <strong>
+                              <Sparkles />
+                              {selected.m.name}
+                            </strong>
+                            {msg.text ||
+                              (result?.status === 'queued'
+                                ? 'Na fila…'
+                                : result?.status === 'running'
+                                  ? 'Pensando…'
+                                  : '')}
+                            {result?.error && <small role="alert">{result.error}</small>}
+                            {['interrupted', 'cancelled'].includes(result?.status ?? '') && (
+                              <small>Resposta interrompida.</small>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                {complete && !available && !busy && (
+                  <div className="install-offer">
+                    <b>
+                      {model.id} · {size}
+                    </b>
+                    {verdict?.blocked ? (
+                      <small>{verdict.reason}</small>
+                    ) : !local?.connected ? (
+                      <small>Abra o Ollama e clique em Atualizar para liberar o download.</small>
+                    ) : (
+                      <button
+                        className="primary-button"
+                        disabled={busy || reading}
+                        onClick={() => void task(install)}
+                      >
+                        <Download />
+                        Confirmar instalação
+                      </button>
+                    )}
+                  </div>
+                )}
+                {available && (
+                  <div className="install-done" role="status">
+                    <CircleCheck />
+                    {model.id} instalado
+                  </div>
+                )}
+
+                {download?.id === model.id && busy && !available && (
+                  <small role="status">{download.label}</small>
+                )}
+                <form
+                  className="guide-composer"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    ask(draft);
+                  }}
+                >
+                  <textarea
+                    ref={editor}
+                    aria-label="Mensagem para o assistente"
+                    rows={2}
+                    placeholder="Pergunte ou peça para instalar…"
+                    value={draft}
+                    maxLength={8000}
+                    onChange={(e) => setDrafts((old) => ({ ...old, [key]: e.target.value }))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        ask(draft);
+                      }
+                    }}
+                  />
+                  {pending ? (
+                    <button
+                      key="stop"
+                      type="button"
+                      aria-label="Interromper resposta"
+                      onClick={() =>
+                        void task(async () => {
+                          await execute({ type: 'cancel', id: run.id });
+                        })
+                      }
+                    >
+                      <Square />
+                    </button>
+                  ) : (
+                    <button
+                      key="send"
+                      type="submit"
+                      disabled={!draft.trim() || !canSend}
+                      aria-label="Enviar ao assistente"
+                    >
+                      <ArrowUp />
+                    </button>
+                  )}
+                </form>
+                <small className="guide-privacy">
+                  O envio inclui PC e perfil de uso e consome a cota da assinatura.
+                </small>
+              </>
             )}
-            {status && <div role="status">{status}</div>}
-          </>
-        )}
-        {error && <div role="alert">{error}</div>}
+            {error && <div role="alert">{error}</div>}
+          </section>
+        </div>
       </section>
     </div>
   );

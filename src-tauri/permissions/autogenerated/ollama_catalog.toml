@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ollama-catalog"
+description = "Enables the ollama_catalog command without any pre-configured scope."
+commands.allow = ["ollama_catalog"]
+
+[[permission]]
+identifier = "deny-ollama-catalog"
+description = "Denies the ollama_catalog command without any pre-configured scope."
+commands.deny = ["ollama_catalog"]

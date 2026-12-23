@@ -1,4 +1,25 @@
+mod catalog;
 mod core;
+use tauri_plugin_updater::UpdaterExt;
+
+#[tauri::command]
+async fn startup_update(app: tauri::AppHandle, progress: tauri::ipc::Channel<String>) -> Result<(), String> {
+    use std::time::Duration;
+    if !cfg!(all(windows, feature = "custom-protocol", not(debug_assertions)))
+        || std::env::var_os("IAMASTER_DATA_DIR").is_some()
+        || std::env::args().any(|a| a == "--smoke-test") {
+        return Ok(());
+    }
+    let updater = app.updater_builder().timeout(Duration::from_secs(120)).build().map_err(|e| e.to_string())?;
+    let update = tokio::time::timeout(Duration::from_secs(5), updater.check()).await
+        .map_err(|_| "Tempo de consulta excedido")?.map_err(|e| e.to_string())?;
+    if let Some(update) = update {
+        let _ = progress.send(format!("Baixando IAMaster v{}…", update.version));
+        update.download_and_install(|_, _| {}, || { let _ = progress.send("Verificando atualização…".into()); })
+            .await.map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
 pub mod engines;
 pub mod media;
 pub mod model;
@@ -80,6 +101,7 @@ async fn iamaster_command(
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let root = match std::env::var_os("IAMASTER_DATA_DIR") {
                 Some(path) => {
@@ -100,7 +122,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![pc_hardware, ollama_install, ollama_download, iamaster_command, iamaster_media_import, iamaster_media_read])
+        .invoke_handler(tauri::generate_handler![startup_update, catalog::ollama_catalog, catalog::ollama_size, pc_hardware, ollama_install, ollama_download, iamaster_command, iamaster_media_import, iamaster_media_read])
         .build(tauri::generate_context!())
         .expect("Não foi possível iniciar IAMaster")
         .run(|handle, event| {

@@ -1,4 +1,5 @@
-﻿import { useId, useState } from 'react';
+﻿import { CircleHelp } from 'lucide-react';
+import { useId, useState } from 'react';
 export function Hint({ label, children }: { label: string; children: string }) {
   const id = useId();
   const [visible, show] = useState(false);
@@ -12,13 +13,13 @@ export function Hint({ label, children }: { label: string; children: string }) {
         onFocus={() => show(true)}
         onBlur={() => show(false)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') {
+          if (visible && e.key === 'Escape') {
             e.stopPropagation();
             show(false);
           }
         }}
       >
-        ?
+        <CircleHelp />
       </button>
       <span id={id} role="tooltip" hidden={!visible}>
         {children}

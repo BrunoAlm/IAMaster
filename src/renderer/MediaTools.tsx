@@ -1,3 +1,4 @@
+import {Mic,Paperclip,Volume2,RefreshCw} from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import type { Conversation, MediaAsset, MediaCommand, Message, Reply, Run, State } from '../shared/contracts';
 import { importMedia, mediaCommand, readMedia } from './desktop';
@@ -134,9 +135,9 @@ export function MediaComposer({ chat, actions, onCaptureChange, micDisabled = fa
   return <div className="media-composer">
     <div className="attachment-tools">
       <input ref={file} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onChange={(e) => { void importImages(Array.from(e.target.files ?? []), chat, actions); e.target.value = ''; }} />
-      <button disabled={!chat} title="Até quatro imagens, 12 MiB e 16 megapixels cada" onClick={() => file.current?.click()}>＋ Anexar imagem</button>
-      <button disabled={!chat || phase === 'saving' || (micDisabled && phase === 'idle')} title={micDisabled ? 'Indisponível durante a conversa por voz' : undefined} className={phase === 'recording' ? 'recording' : ''} onClick={() => void toggle()}>{phase === 'requesting' ? 'Solicitando microfone…' : phase === 'recording' ? '■ Parar gravação' : phase === 'saving' ? 'Preservando áudio…' : '● Mic'}</button>
-      {phase === 'recording' ? <><span role="status">{Math.floor(seconds / 60)}:{String(Math.floor(seconds % 60)).padStart(2, '0')} / 5:00</span><meter min={0} max={1} value={level} aria-label="Nível do microfone" /><button onClick={() => recording.current?.stop(true)}>Descartar captura</button></> : <small>Até 5 min · parar não envia</small>}
+      <button disabled={!chat||chat.provider==='ollama'} aria-label="Anexar imagem" title={chat?.provider==='ollama'?'O chat local aceita apenas texto':'Anexar imagem · até 4 de 12 MiB cada'} onClick={() => file.current?.click()}><Paperclip/></button>
+      <button disabled={!chat || phase === 'saving' || (micDisabled && phase === 'idle')} aria-label={phase==='recording'?'Parar gravação':'Gravar áudio'} title={micDisabled ? 'Indisponível durante a conversa por voz' : 'Gravar áudio · até 5 min, sem envio automático'} className={phase === 'recording' ? 'recording' : ''} onClick={() => void toggle()}>{phase === 'requesting' ? 'Solicitando microfone…' : phase === 'recording' ? '■ Parar gravação' : phase === 'saving' ? 'Preservando áudio…' : <Mic/>}</button>
+      {phase === 'recording' ? <><span role="status">{Math.floor(seconds / 60)}:{String(Math.floor(seconds % 60)).padStart(2, '0')} / 5:00</span><meter min={0} max={1} value={level} aria-label="Nível do microfone" /><button onClick={() => recording.current?.stop(true)}>Descartar captura</button></> : null}
     </div>
     {unsaved && <div role="status">Gravação ainda não salva. <button onClick={() => void preserve(unsaved.conversationId, unsaved.blob)}>Tentar salvar novamente</button><button onClick={() => setUnsaved(null)}>Descartar</button></div>}
     {draftAssets.length > 0 && <div className="draft-media">{draftAssets.map((asset) => {
@@ -176,7 +177,7 @@ export function SpeechControl({ message, run, autoRead, enabled = true, actions 
   }, [url, wantPlay, enabled]);
   if (!message.text || run?.status !== 'completed') return null;
   return <div className="speech-control">
-    <button disabled={!enabled || Boolean(job)} onClick={() => void speak()}>{job ? 'Preparando voz…' : '▶ Ouvir'}</button>
+    <button aria-label="Ouvir resposta" title="Ouvir resposta" disabled={!enabled || Boolean(job)} onClick={() => void speak()}>{job ? 'Preparando voz…' : <Volume2/>}</button>
     {job && <button onClick={() => { setWantPlay(false); void act({ type: 'media.cancel', id: job.id }, actions); }}>Cancelar voz</button>}
     {url && <><audio ref={audio} src={url} controls preload="metadata" onPlay={(e) => { ownedAudio.current = e.currentTarget; if (!enabled) e.currentTarget.pause(); else claimPlayback(e.currentTarget); }} /><button onClick={stopPlayback}>Parar voz</button><button onClick={() => asset && void act({ type: 'media.save', id: asset.id }, actions)}>Salvar áudio</button></>}
     {asset && <small>Voz sintética local · Piper Faber pt-BR{message.speech?.omittedCode ? ' · código e endereços de links omitidos' : ''}</small>}
@@ -209,9 +210,9 @@ export function MediaSettings({ actions }: { actions: Actions }) {
     catch { actions.notice('Não foi possível listar os microfones. Confira as permissões do Windows.'); }
   }
   return <section className="voice-settings">
-    <h3>Microfone e voz local</h3>
-    <label>Microfone<select value={prefs.device} onChange={(e) => update({ device: e.target.value })}><option value="">Padrão do Windows</option>{devices.map((d, i) => <option key={d.deviceId} value={d.deviceId}>{d.label || `Microfone ${i + 1}`}</option>)}</select></label>
-    <button onClick={() => void enumerate()}>Listar microfones</button>
+    <details open><summary>Microfone e reprodução</summary>
+    <div className="device-field"><label>Microfone<select value={prefs.device} onChange={(e) => update({ device: e.target.value })}><option value="">Padrão do Windows</option>{devices.map((d, i) => <option key={d.deviceId} value={d.deviceId}>{d.label || `Microfone ${i + 1}`}</option>)}</select></label>
+    <button aria-label="Listar microfones" title="Listar microfones" onClick={() => void enumerate()}><RefreshCw/></button></div>
     <label>Voz<select value={prefs.voice} onChange={(e) => update({ voice: e.target.value })}>{VOICES.map((v) => { const ready = engines.find((e) => e.id === v.component)?.installed; return <option key={v.id} value={v.id}>{v.label}{ready ? '' : ' · não baixada'}</option>; })}</select></label>
     <div className="voice-choice">
       {voiceJob ? <><progress value={voiceJob.completedBytes} max={voiceJob.totalBytes ?? voiceEngine?.downloadBytes} /><button onClick={() => void act({ type: 'media.cancel', id: voiceJob.id }, actions)}>Cancelar download</button></>
@@ -220,18 +221,19 @@ export function MediaSettings({ actions }: { actions: Actions }) {
             {previewJob && <button onClick={() => void act({ type: 'media.cancel', id: previewJob.id }, actions)}>Cancelar</button>}
             {selected.component !== 'tts' && <button onClick={() => { update({ voice: 'faber-pt-BR' }); void act({ type: 'engine.remove', id: selected.component }, actions); }}>Remover voz</button>}
           </>
-        : selected.component === 'tts' ? <small>Instale “Voz pt-BR · Piper Faber” abaixo para ouvir esta voz.</small>
+        : selected.component === 'tts' ? <small>Instale a voz Faber em Componentes locais.</small>
         : <><button disabled={!baseReady} onClick={() => { sampleAfterDownload.current = selected.component; void act({ type: 'engine.install', id: selected.component }, actions); }}>Baixar voz e ouvir amostra · {Math.ceil((voiceEngine?.downloadBytes ?? 0) / 1024 / 1024)} MiB</button>
-            {!baseReady && <small>Instale antes “Voz pt-BR · Piper Faber” abaixo: ela traz o motor de síntese.</small>}</>}
+            {!baseReady && <small>Instale primeiro a voz Faber em Componentes locais.</small>}</>}
     </div>
-    <label>Velocidade<select value={prefs.speed} onChange={(e) => update({ speed: Number(e.target.value) })}>{[0.7, 0.85, 1, 1.15, 1.3, 1.5].map((s) => <option key={s} value={s}>{s}×</option>)}</select></label>
-    <label>Volume<input type="range" min={0} max={1} step={0.05} value={prefs.volume} onChange={(e) => update({ volume: Number(e.target.value) })} /></label>
-    <h3>Conversar por voz</h3>
+    {url && <audio ref={previewAudio} src={url} controls onPlay={(e) => claimPlayback(e.currentTarget)} />}
+    <div className="audio-levels"><label>Velocidade<select value={prefs.speed} onChange={(e) => update({ speed: Number(e.target.value) })}>{[0.7, 0.85, 1, 1.15, 1.3, 1.5].map((s) => <option key={s} value={s}>{s}×</option>)}</select></label>
+    <label><span>Volume <output>{Math.round(prefs.volume*100)}%</output></span><input aria-label="Volume" type="range" min={0} max={1} step={0.05} value={prefs.volume} onChange={(e) => update({ volume: Number(e.target.value) })} /></label></div>
+    </details><details><summary>Conversa por voz</summary>
     <label>Modo de escuta<select value={prefs.voiceMode} onChange={(e) => update({ voiceMode: e.target.value as Preferences['voiceMode'] })}><option value="auto">Automático · envia ao terminar de falar</option><option value="push">Apertar para falar · segure o botão ou a barra de espaço</option></select></label>
     <label>Pausa que conclui a fala<select value={prefs.silenceMs} onChange={(e) => update({ silenceMs: Number(e.target.value) })}>{[600, 800, 1000, 1300, 1600, 2000, 2500].map((ms) => <option key={ms} value={ms}>{(ms / 1000).toLocaleString('pt-BR')} s</option>)}</select></label>
     <p>Pausas maiores dão tempo para pensar sem enviar a fala pela metade. Com alto-falantes, use fones ou o modo apertar para falar se o aplicativo captar a própria voz. Mudanças valem na próxima ativação.</p>
-    {url && <audio ref={previewAudio} src={url} controls onPlay={(e) => claimPlayback(e.currentTarget)} />}
-    <p>Transcrição e voz funcionam no computador após instalar os componentes abaixo. Não exigem chave de API.</p>
+
+    </details><details><summary>Componentes locais</summary>
     {engines.filter((engine) => engine.id === 'stt' || engine.id === 'tts').map((engine) => {
       const job = actions.state.jobs?.find((j) => j.kind === 'install' && j.targetId === engine.id && ['queued', 'running'].includes(j.status));
       return <div className="engine-card" key={engine.id}><strong>{engine.name}</strong><span>{engine.installed ? 'Instalado' : `${Math.ceil(engine.downloadBytes / 1024 / 1024)} MiB de download; reserve pelo menos 1 GiB em disco`}</span>
@@ -239,5 +241,6 @@ export function MediaSettings({ actions }: { actions: Actions }) {
           : <button onClick={() => void act({ type: 'engine.install', id: engine.id }, actions)}>{engine.installed ? 'Reinstalar' : 'Baixar e instalar'}</button>}
       </div>;
     })}
+    </details>
   </section>;
 }

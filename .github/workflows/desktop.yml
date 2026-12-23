@@ -1,5 +1,8 @@
 name: Desktop app
 on:
+  push:
+    branches: [main]
+    paths: [src-tauri/tauri.conf.json]
   pull_request:
     paths: ['src/**', 'src-tauri/**', 'scripts/**', 'tests/**', '*.json', 'vite.config.ts', '.github/**']
   workflow_dispatch:
@@ -20,7 +23,7 @@ jobs:
       version: ${{ steps.version.outputs.number }}
     env:
       CARGO_BUILD_JOBS: '3'
-      SIGN: ${{ inputs.publish && github.ref == 'refs/heads/main' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+      SIGN: ${{ (github.event_name == 'push' || inputs.publish) && github.ref == 'refs/heads/main' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,7 +35,7 @@ jobs:
       - name: Conferir versão
         id: version
         env:
-          PUBLISH: ${{ inputs.publish }}
+          PUBLISH: ${{ (github.event_name == 'push' || inputs.publish) }}
           GH_TOKEN: ${{ github.token }}
         run: |
           $version = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version = "([0-9]+\.[0-9]+\.[0-9]+)"$').Matches[0].Groups[1].Value
@@ -116,6 +119,24 @@ jobs:
           foreach ($file in 'IAMaster.exe','IAMaster-Setup.exe') {
             if ((Get-AuthenticodeSignature $file).Status -ne 'Valid') { throw "Assinatura inválida em $file" }
           }
+      - name: Assinar atualização do Tauri
+        if: (github.event_name == 'push' || inputs.publish) && github.ref == 'refs/heads/main'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: |
+          node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version $env:VERSION IAMaster-Setup.exe
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          @{
+            version = $env:VERSION
+            pub_date = [DateTime]::UtcNow.ToString('o')
+            platforms = @{
+              'windows-x86_64' = @{
+                signature = (Get-Content IAMaster-Setup.exe.sig -Raw).Trim()
+                url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$($env:VERSION)/IAMaster-Setup.exe"
+              }
+            }
+          } | ConvertTo-Json -Depth 6 | Set-Content latest.json -Encoding utf8NoBOM
       - name: Calcular SHA-256
         run: |
           Get-FileHash IAMaster.exe,IAMaster-Setup.exe | ForEach-Object {
@@ -129,10 +150,11 @@ jobs:
             IAMaster.exe
             IAMaster-Setup.exe
             SHA256SUMS.txt
+            latest.json
 
   publish:
     needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || inputs.publish) && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -148,6 +170,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
+          sed -i 's/\r$//' SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
-          gh release create "v$VERSION" IAMaster.exe IAMaster-Setup.exe SHA256SUMS.txt \
+          gh release create "v$VERSION" IAMaster.exe IAMaster-Setup.exe latest.json SHA256SUMS.txt \
             --target "$GITHUB_SHA" --title "IAMaster v$VERSION" --generate-notes --latest

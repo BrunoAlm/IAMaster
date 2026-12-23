@@ -84,6 +84,24 @@ async function command(command) {
 }
 try {
   await start();
+  // Validate the shared controls without a provider account or a hardware scan.
+  const controls = await evaluate(`(async () => {
+    const frame = () => new Promise(resolve => setTimeout(resolve, 100));
+    document.querySelector('.sidebar-footer button:last-child').click();
+    await frame();
+    const expected = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--action'));
+    const themes = document.querySelectorAll('.theme-choice input[type=radio]').length;
+    document.querySelectorAll('.pref-tabs button')[1].click();
+    await frame();
+    const modal = document.querySelector('.modal');
+    const fields = [...modal.querySelectorAll('select')].filter(field => field.offsetHeight > 0);
+    const uniform = fields.length > 0 && fields.every(field => field.offsetHeight === expected);
+    const fits = modal.scrollWidth <= modal.clientWidth;
+    modal.querySelector('.modal-close').click();
+    await frame();
+    return { themes, uniform, fits };
+  })()`);
+  assert.deepEqual(controls, { themes: 3, uniform: true, fits: true });
   const initial = await command({ type: 'state' }); assert.equal(initial.state.conversations.length, 0);
   assert.equal(await evaluate(`(() => { const b = document.querySelector('button.new-chat'); if (!b) return false; b.click(); return true; })()`), true);
   let state;
@@ -113,7 +131,7 @@ try {
     oscillator.frequency.value = 440; oscillator.connect(destination); oscillator.start(); await source.resume();
     window.__iamasterFakeMic = {source, oscillator};
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {configurable:true,value:async()=>destination.stream});
-    [...document.querySelectorAll('button')].find(b => b.textContent.trim() === '● Mic').click();
+    [...document.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Gravar áudio').click();
   })()`);
   for (let i = 0; i < 60; i++) { if (await evaluate(`document.body.textContent.includes('Parar gravação')`)) break; await pause(100); }
   if (!(await evaluate(`document.body.textContent.includes('Parar gravação')`))) {
@@ -139,7 +157,7 @@ try {
   await command({ type: 'conversation.delete', id });
   assert.equal((await command({ type: 'state' })).state.conversations.length, 0);
   assert.equal((await command({ type: 'state' })).state.media.length, 0);
-  writeFileSync(join(output, 'report.json'), JSON.stringify({ ok: true, checks: ['WebView2/React', 'comando Tauri', 'botão de novo chat', 'evento Rust para React', 'importação binária de PNG', 'microfone sintético e AudioWorklet', 'áudio preservado sem STT', 'SQLite/mídias após encerramento abrupto', 'exclusão e referências'], remotePrompts: 0, realMicrophone: false }, null, 2));
+  writeFileSync(join(output, 'report.json'), JSON.stringify({ ok: true, checks: ['WebView2/React', 'temas e controles de áudio', 'comando Tauri', 'botão de novo chat', 'evento Rust para React', 'importação binária de PNG', 'microfone sintético e AudioWorklet', 'áudio preservado sem STT', 'SQLite/mídias após encerramento abrupto', 'exclusão e referências'], remotePrompts: 0, realMicrophone: false }, null, 2));
   console.log(`Smoke Tauri aprovado. Relatório e captura em ${output}`);
 } catch (error) {
   writeFileSync(join(output, 'report.json'), JSON.stringify({ ok: false, error: error.message }, null, 2));

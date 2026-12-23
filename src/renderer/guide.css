@@ -1,0 +1,299 @@
+﻿.modal.local-models {
+  width: min(1000px, calc(100vw - var(--s8)));
+  height: min(660px, calc(100dvh - var(--s8)));
+  overflow: hidden;
+}
+.modal.local-models .install-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  gap: var(--s6);
+}
+.install-specs,
+.install-chat {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: var(--s1);
+}
+.install-specs > *,
+.install-chat > * {
+  flex-shrink: 0;
+}
+.install-chat {
+  border-left: 1px solid var(--line);
+  padding-left: var(--s6);
+  gap: var(--s3);
+}
+.install-chat .guide-log {
+  flex: 1;
+  min-height: 140px;
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: var(--s4);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.guide-line {
+  white-space: pre-wrap;
+  font-size: var(--body);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.guide-line + .guide-line {
+  margin-top: var(--s4);
+}
+.guide-line.user {
+  width: fit-content;
+  margin-left: auto;
+  background: var(--tint);
+  padding: var(--s2) var(--s3);
+  max-width: 90%;
+  border-radius: var(--radius) var(--radius) var(--s1) var(--radius);
+}
+.guide-line strong,
+.install-done,
+.guide-empty button {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.guide-line strong {
+  font-size: var(--label);
+  margin-bottom: var(--s1);
+  color: var(--accent);
+}
+.guide-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  text-align: center;
+  min-height: 100%;
+}
+.guide-empty strong {
+  font-size: var(--reading);
+}
+.guide-empty button {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  min-height: var(--control);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--radius);
+  font-size: var(--label);
+  text-align: left;
+}
+.guide-empty button:first-of-type {
+  margin-top: var(--s2);
+}
+.guide-empty button:hover:enabled {
+  border-color: var(--accent);
+}
+.guide-empty button svg {
+  color: var(--accent);
+}
+.modal .guide-composer {
+  display: flex;
+  flex-direction: row;
+  gap: var(--s2);
+  align-items: flex-end;
+  padding: var(--s3);
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.guide-composer:focus-within {
+  box-shadow: var(--focus);
+  border-color: var(--accent);
+}
+.guide-composer textarea {
+  outline: none;
+  border: none;
+  background: none;
+  field-sizing: content;
+  min-height: 44px;
+  max-height: 110px;
+  padding: 0;
+}
+.guide-composer button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: white;
+  background: var(--brand);
+}
+.guide-composer button:enabled:hover {
+  background: var(--brand-hover);
+}
+.guide-privacy {
+  font-size: var(--caption);
+}
+.install-offer {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: var(--label);
+}
+.install-offer .primary-button {
+  width: auto;
+  min-height: var(--control);
+  font-size: var(--label);
+}
+.install-done {
+  color: var(--positive);
+  font-size: var(--label);
+  font-weight: 600;
+}
+@media (max-width: 900px) {
+  .modal.local-models .install-layout {
+    gap: var(--s3);
+  }
+  .install-chat {
+    padding-left: var(--s3);
+  }
+  .pc-metrics > div + div {
+    padding-left: var(--s2);
+  }
+  .install-specs .pc-summary {
+    padding: var(--s3);
+  }
+  .runtime .pc-link {
+    padding: var(--s1);
+  }
+}
+@media (max-height: 630px) {
+  .install-chat,
+  .install-specs {
+    gap: var(--s2);
+  }
+  .install-chat .guide-log {
+    padding: var(--s2);
+    min-height: 108px;
+  }
+  .guide-empty .symbol {
+    display: none;
+  }
+  .guide-empty {
+    min-height: 0;
+    gap: var(--s1);
+  }
+  .guide-empty button {
+    min-height: var(--compact);
+    padding: var(--s1) var(--s2);
+  }
+  .modal .guide-composer {
+    padding: var(--s2);
+  }
+  .guide-composer textarea {
+    min-height: 36px;
+  }
+}
+
+.install-target span {
+  line-height: 24px;
+}
+.install-specs .runtime {
+  border-top: 1px solid var(--line);
+  padding-top: var(--s3);
+}
+.guide-composer textarea::placeholder {
+  color: var(--muted);
+}
+.install-chat .guide-field .pc-hint [role='tooltip'] {
+  bottom: auto;
+  top: calc(100% + var(--s1));
+}
+
+.discovery,
+.discover-results,
+.discover-item span {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+.discovery {
+  min-height: 0;
+  flex: 1;
+  gap: var(--s3);
+}
+.discover-results {
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: var(--s1);
+}
+.discover-bar,
+.discover-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  flex-wrap: wrap;
+}
+.discover-item {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  text-align: left;
+  padding: var(--s3) var(--s4);
+  background: var(--surface);
+  font-size: var(--body);
+  font-weight: 600;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+.discover-item span {
+  flex: 1;
+  gap: var(--s1);
+  overflow-wrap: anywhere;
+}
+.discover-item:hover,
+.profile-card {
+  background: var(--tint);
+  color: var(--accent);
+}
+.discover-item:hover {
+  border-color: var(--accent);
+}
+.discovery small,
+.discover-item small,
+.discover-bar small {
+  font-size: var(--caption);
+  font-weight: 400;
+  color: var(--muted);
+}
+.discovery .pc-ok {
+  color: var(--positive);
+}
+.discovery progress {
+  width: 100%;
+  accent-color: var(--brand);
+  height: var(--s2);
+}
+.discovery select {
+  width: auto;
+}
+.discovery input,
+.discovery select {
+  flex-shrink: 0;
+  min-height: var(--control);
+}
+.install-chat[inert] {
+  opacity: 0.55;
+}
+@media (max-width: 880px), (max-height: 630px) {
+  .discovery {
+    min-height: 420px;
+  }
+}
