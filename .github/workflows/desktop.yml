@@ -53,7 +53,7 @@ jobs:
       - run: npm ci
       - run: npm run legacy:test
       - run: npm run build:web
-      - run: cargo test --release --locked --features custom-protocol
+      - run: cargo test --release --locked --features tauri/custom-protocol
         working-directory: src-tauri
       - name: Gerar aplicativo e instalador NSIS
         run: |

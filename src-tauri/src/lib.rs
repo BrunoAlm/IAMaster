@@ -3,13 +3,24 @@ mod desktop;
 mod core;
 use tauri_plugin_updater::UpdaterExt;
 
+// Tauri CLI enables tauri/custom-protocol directly, not the optional app feature.
+fn packaged_windows_build() -> bool {
+    cfg!(all(windows, not(debug_assertions))) && !tauri::is_dev()
+}
+
+#[cfg(all(test, windows, not(debug_assertions), not(dev)))]
+#[test]
+fn packaged_build_checks_for_updates() {
+    assert!(packaged_windows_build());
+}
+
 #[tauri::command]
-async fn startup_update(app: tauri::AppHandle, progress: tauri::ipc::Channel<String>) -> Result<(), String> {
+async fn startup_update(app: tauri::AppHandle, progress: tauri::ipc::Channel<String>) -> Result<bool, String> {
     use std::time::Duration;
-    if !cfg!(all(windows, feature = "custom-protocol", not(debug_assertions)))
+    if !packaged_windows_build()
         || std::env::var_os("IAMASTER_DATA_DIR").is_some()
         || std::env::args().any(|a| a == "--smoke-test") {
-        return Ok(());
+        return Ok(false);
     }
     let updater = app.updater_builder().timeout(Duration::from_secs(120)).build().map_err(|e| e.to_string())?;
     let update = tokio::time::timeout(Duration::from_secs(5), updater.check()).await
@@ -19,7 +30,7 @@ async fn startup_update(app: tauri::AppHandle, progress: tauri::ipc::Channel<Str
         update.download_and_install(|_, _| {}, || { let _ = progress.send("Verificando atualização…".into()); })
             .await.map_err(|e| e.to_string())?;
     }
-    Ok(())
+    Ok(true)
 }
 pub mod engines;
 pub mod media;

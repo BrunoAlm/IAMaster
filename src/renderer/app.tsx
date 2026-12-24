@@ -477,7 +477,7 @@ function App() {
           <button onClick={() => setDialog('settings')}>
             <Settings2 />
             Configurações
-            <small className="app-version" title="Atualizações automáticas ao iniciar">
+            <small className="app-version" title={updateStatus}>
               v{version}
             </small>
           </button>
@@ -1356,6 +1356,7 @@ function AccountCard({
   );
 }
 const root = createRoot(document.getElementById('root')!);
+let updateStatus = 'Atualizações automáticas ao iniciar';
 async function start() {
   const progress = new Channel<string>();
   progress.onmessage = (status) =>
@@ -1366,8 +1367,12 @@ async function start() {
     );
   progress.onmessage('Verificando atualizações…');
   try {
-    await invoke('startup_update', { progress });
+    const checked = await invoke<boolean>('startup_update', { progress });
+    updateStatus = checked
+      ? 'Versão atual verificada no GitHub'
+      : 'Atualizações automáticas desativadas nesta sessão';
   } catch (error) {
+    updateStatus = 'Falha na atualização. O IAMaster tentará novamente ao iniciar.';
     console.warn('Atualização indisponível', error);
   }
   root.render(<App />);
