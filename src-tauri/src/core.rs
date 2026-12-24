@@ -510,6 +510,31 @@ impl Core {
                     tokio::task::spawn_blocking(move || media.import(&bytes, "audio", "Teste de voz.wav", "speech")).await.map_err(|_| "Não foi possível preservar o teste de voz.")?.map(JobOutput::Preview)
                 }.await; let _ = tx.send(Event::JobFinished(job, result)).await; });
             }
+            Command::Access { id, pc, web } => {
+                valid_id(&id)?;
+                let mut chat = self.store.conversation(&id)?;
+                chat.pc_access=pc;
+                chat.web_access=web;
+                self.store.save_chat(&chat)?;
+            }
+            Command::Folder { id, message, path } => {
+                valid_id(&id)?;
+                valid_id(&message)?;
+                let mut chat=self.store.conversation(&id)?;
+                if !chat.pc_access {return Err("Ative PC nesta conversa.".into())}
+                let state=self.store.state()?;
+                let mut answer=state.messages.into_iter().find(|m|m.conversation_id==id && m.id==message && m.role=="assistant").ok_or("Resposta não encontrada.")?;
+                if !state.runs.iter().any(|r|r.conversation_id==id && Some(&r.id)==answer.run_id.as_ref() && r.status=="completed"){
+                    return Err("Aguarde a conclusão da resposta.".into())
+                }
+                let (body,proposed)=crate::desktop::proposal(&answer.text)?;
+                if proposed!=path{return Err("Caminho diferente do sugerido.".into())}
+                crate::desktop::create(&path)?;
+                answer.text=format!("{}\n\nPasta criada pelo IAMaster após confirmação em {}",body.trim_end(),path);
+                chat.last_folder=Some(path);
+                self.store.save_message(&answer)?;
+                self.store.save_chat(&chat)?;
+            }
             Command::Brainstorm { id, enabled } => { valid_id(&id)?; let mut chat = self.store.conversation(&id)?; chat.brainstorm = enabled; self.store.save_chat(&chat)?; }
             Command::VoiceStart { id: chat_id, speed, voice: voice_name } => {
                 valid_id(&chat_id)?;
@@ -725,6 +750,9 @@ impl Core {
             let run = item.run.id.clone();
             let model = item.run.model.clone();
             let generate_image = item.run.generate_image;
+            let web = c.web_access && !local && !generate_image;
+            let pc = c.pc_access && !generate_image;
+            let last_folder = c.last_folder;
             let cancel = CancellationToken::new();
             let client = self.client(&account);
             let tx = self.tx.clone();
@@ -752,8 +780,17 @@ impl Core {
                         }
                     }
                 });
+                let mut parts=parts;
+                if !generate_image {
+                    let context=tokio::select! {
+                        _=token.cancelled()=>None,
+                        info=crate::desktop::context(pc,web,local,last_folder.as_deref())=>Some(info),
+                    };
+                    if let Some(info)=context {parts.insert(0,info);}
+                }
                 let result = client
                     .turn(Turn {
+                        web,
                         model,
                         parts,
                         local_history: if local { history } else { vec![] },
@@ -872,6 +909,8 @@ impl Core {
                     return Ok(());
                 }
                 match update {
+                    #[cfg(test)]
+                    Update::SearchObserved => {},
                     Update::ImageProgress => { active.item.run.image_status = Some("generating".into()); self.store.save_run(&active.item.run)?; }
                     Update::ImageError(error) => { active.item.run.image_status = Some("failed".into()); active.item.run.error = Some(error); self.store.save_run(&active.item.run)?; }
                     Update::Generated(bytes) => {
@@ -1543,6 +1582,30 @@ mod tests {
             confirm_transfer: confirm,
             generate_image: false,
         })
+    }
+    #[test]
+    fn folder_requires_pc_completed_answer_and_exact_confirmation(){
+        let mut f=fixture();
+        let core=&mut f.core;
+        let c=chat(core,None);
+        let temp=tempfile::tempdir().unwrap();
+        let target=temp.path().join("teste do ia master");
+        let path=target.to_str().unwrap().to_string();
+        let mut run=Run{id:id(),conversation_id:c.id.clone(),account_id:None,model:c.model.clone(),reported_model:None,status:"running".into(),error:None,created_at:now(),generate_image:false,image_status:None};
+        let answer=Message{id:id(),conversation_id:c.id.clone(),role:"assistant".into(),text:format!("Confirme\n[[criar-pasta:{path}]]"),created_at:now(),run_id:Some(run.id.clone()),media_ids:vec![],speech:None};
+        core.store.save_message(&answer).unwrap();
+        core.store.save_run(&run).unwrap();
+        let request=|p:&str|Command::Folder{id:c.id.clone(),message:answer.id.clone(),path:p.into()};
+        assert!(core.command(request(&path)).is_err());
+        core.command(Command::Access{id:c.id.clone(),pc:true,web:true}).unwrap();
+        assert!(core.command(request(&path)).is_err());
+        run.status="completed".into();
+        core.store.save_run(&run).unwrap();
+        assert!(core.command(request("C:\\outro")).is_err());
+        assert!(!target.exists());
+        core.command(request(&path)).unwrap();
+        assert!(target.is_dir());
+        assert!(core.command(request(&path)).is_err());
     }
     #[test]
     fn shared_groups_queue_independent_accounts_run_and_cancel_releases_reservation() {

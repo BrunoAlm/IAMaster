@@ -192,6 +192,7 @@ pub fn readable_text(markdown: &str) -> (String, bool) {
     for line in markdown.lines() {
         if line.trim_start().starts_with("```") { in_code = !in_code; omitted = true; continue; }
         if in_code { continue; }
+        if line.trim_start().starts_with("[[criar-pasta:") { omitted = true; continue; }
         let mut text = line.trim_start_matches(['#', '>', '-', '*', ' ']).replace(['*', '`'], "");
         // Retain link labels; do not speak raw URL destinations.
         while let Some(start) = text.find("](") { if let Some(end) = text[start + 2..].find(')') { omitted = true; text.replace_range(start..start + end + 3, ""); } else { break; } }

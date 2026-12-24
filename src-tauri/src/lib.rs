@@ -1,4 +1,5 @@
 mod catalog;
+mod desktop;
 mod core;
 use tauri_plugin_updater::UpdaterExt;
 
@@ -33,6 +34,10 @@ use tauri::{Emitter, Manager};
 #[tauri::command]
 async fn pc_hardware(window: tauri::WebviewWindow) -> Result<serde_json::Value, String> {
     if window.label() != "main" { return Err("Janela não autorizada.".into()); }
+    read_hardware().await
+}
+
+async fn read_hardware()->Result<serde_json::Value,String>{
     let root = std::env::var_os("SystemRoot").ok_or("Windows indisponível.")?;
     let shell = std::path::PathBuf::from(root).join("System32/WindowsPowerShell/v1.0/powershell.exe");
     let mut command = tokio::process::Command::new(shell);
@@ -122,7 +127,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![startup_update, catalog::ollama_catalog, catalog::ollama_size, pc_hardware, ollama_install, ollama_download, iamaster_command, iamaster_media_import, iamaster_media_read])
+        .invoke_handler(tauri::generate_handler![startup_update, catalog::community_models, catalog::open_model_page, catalog::ollama_catalog, catalog::ollama_size, pc_hardware, ollama_install, ollama_download, iamaster_command, iamaster_media_import, iamaster_media_read])
         .build(tauri::generate_context!())
         .expect("Não foi possível iniciar IAMaster")
         .run(|handle, event| {

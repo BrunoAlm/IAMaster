@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-community-models"
+description = "Enables the community_models command without any pre-configured scope."
+commands.allow = ["community_models"]
+
+[[permission]]
+identifier = "deny-community-models"
+description = "Denies the community_models command without any pre-configured scope."
+commands.deny = ["community_models"]

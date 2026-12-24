@@ -38,7 +38,7 @@ async function stop() {
 async function start() {
   child = spawn(join(root, 'src-tauri/target/debug/iamaster.exe'), ['--smoke-test'], {
     cwd: root, windowsHide: true, stdio: 'ignore',
-    env: { ...process.env, IAMASTER_DATA_DIR: join(output, 'data'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
+    env: { ...process.env, IAMASTER_DATA_DIR: join(output, 'data'), WEBVIEW2_USER_DATA_FOLDER: join(output, 'webview'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
   });
   child.on('error', () => {});
   let target;
@@ -112,6 +112,13 @@ try {
   }
   assert.equal(state.conversations.length, 1, 'O botão React precisa criar a conversa no núcleo Rust.');
   const id = state.conversations[0].id;
+  assert.equal(state.conversations[0].pcAccess, false);
+  assert.equal(state.conversations[0].webAccess, false);
+  for (const enabled of [true, false]) {
+    const changed = await command({ type: 'conversation.access', id, pc: enabled, web: enabled });
+    assert.equal(changed.state.conversations[0].pcAccess, enabled);
+    assert.equal(changed.state.conversations[0].webAccess, enabled);
+  }
   await command({ type: 'conversation.draft', id, text: 'Rascunho de teste sem conta ou prompt remoto.' });
   await command({ type: 'conversation.rename', id, title: 'Teste Tauri e SQLite' });
   for (let i = 0; i < 40; i++) {

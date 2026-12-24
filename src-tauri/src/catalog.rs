@@ -119,6 +119,68 @@ pub async fn ollama_size(model: String) -> Result<u64, String> {
     Ok(bytes.div_ceil(1_000_000))
 }
 
+fn valid_repo(id: &str) -> bool {
+    id.split_once('/')
+        .is_some_and(|(owner, name)| valid_family(owner) && valid_family(name))
+}
+
+#[tauri::command]
+pub fn open_model_page(id: String) -> Result<(), String> {
+    if !valid_repo(&id) {
+        return Err("Identificador inválido.".into());
+    }
+    open::that(format!("https://huggingface.co/{id}"))
+        .map_err(|_| "Não foi possível abrir o navegador.".into())
+}
+
+#[tauri::command]
+pub async fn community_models() -> Result<Vec<(String, String)>, String> {
+    let mut list = Vec::new();
+    let tasks = ["text-to-image", "text-to-speech", "text-to-audio"];
+    let requests=tasks.map(|task|async move{
+        let url=format!("https://huggingface.co/api/models?filter=uncensored&pipeline_tag={task}&limit=20&sort=downloads&direction=-1");
+        let body=fetch(&url).await.ok()?;
+        Some((task,serde_json::from_str::<Vec<serde_json::Value>>(&body).ok()?))
+    });
+    for (task, models) in futures_util::future::join_all(requests)
+        .await
+        .into_iter()
+        .flatten()
+    {
+        for model in models {
+            if model["pipeline_tag"] != task
+                || model["disabled"] == true
+                || model["private"] == true
+            {
+                continue;
+            }
+            if let Some(id) = model["id"].as_str().filter(|id| valid_repo(id)) {
+                list.push((id.into(), task.into()));
+            }
+        }
+    }
+    if list.is_empty() {
+        return Err("Catálogo da comunidade indisponível.".into());
+    }
+    Ok(list)
+}
+
+#[test]
+fn only_hub_repositories() {
+    assert!(valid_repo("author/model-1.2"));
+    for id in [
+        "../repo",
+        "a/b/c",
+        "a/b?x",
+        "a/b#test",
+        "https://other",
+        "a/b&cmd",
+        "a/..",
+    ] {
+        assert!(!valid_repo(id));
+    }
+}
+
 #[test]
 fn only_local_size_tags() {
     let list = entries(
@@ -133,6 +195,8 @@ fn only_local_size_tags() {
 #[tokio::test]
 #[ignore = "consults the live Ollama library and registry"]
 async fn live_catalog() {
+    let community = community_models().await.unwrap();
+    println!("Community models: {}", community.len());
     for recent in [false, true] {
         let models = ollama_catalog(recent).await.unwrap();
         println!("recent={recent} variants={}", models.len());

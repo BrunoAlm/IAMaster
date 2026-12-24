@@ -772,3 +772,57 @@ kbd {
   height: 100dvh;
   color: var(--muted);
 }
+
+.chat-access {
+  display: flex;
+  gap: var(--s1);
+  padding: var(--s1);
+  border-radius: var(--radius);
+  background: var(--rail);
+}
+.chat-access button,
+.folder-proposal strong {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--label);
+  font-weight: 600;
+}
+.chat-access button {
+  min-height: var(--compact);
+  padding: 0 var(--s2);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+}
+.chat-access button:hover {
+  background: var(--hover);
+}
+.chat-access button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.folder-proposal {
+  display: grid;
+  gap: var(--s3);
+  justify-items: start;
+  max-width: 100%;
+  padding: var(--s4);
+  margin-top: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.folder-proposal code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+@media (max-width: 1000px) {
+  .chat-access button svg {
+    display: none;
+  }
+  .chat-header {
+    gap: var(--s1);
+  }
+}

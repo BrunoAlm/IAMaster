@@ -3,7 +3,10 @@
 $ErrorActionPreference = 'SilentlyContinue'
 $system = Get-CimInstance Win32_OperatingSystem
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
-$gpu = (Get-CimInstance Win32_VideoController).Name -join ', '
+$board = Get-CimInstance Win32_BaseBoard | Select-Object -First 1
+$bios = Get-CimInstance Win32_BIOS | Select-Object -First 1
+$cards = Get-CimInstance Win32_VideoController
+$gpu = $cards.Name -join ', '
 $memory = (Get-CimInstance Win32_PhysicalMemory | Measure-Object -Property Capacity -Sum).Sum
 if (!$memory) { $memory = $system.TotalVisibleMemorySize * 1KB }
 $models = [Environment]::GetEnvironmentVariable('OLLAMA_MODELS', 'User')
@@ -19,6 +22,9 @@ function Get-LocalDriveInfo($folder) {
     ram = [long]$memory
     cpu = ([string]$cpu.Name).Trim()
     gpu = $gpu
+    driver = $cards.DriverVersion -join ', '
+    motherboard = "$($board.Manufacturer) $($board.Product)"
+    bios = "$($bios.Manufacturer) $($bios.SMBIOSBIOSVersion) $($bios.ReleaseDate.ToString('yyyy-MM-dd'))"
     build = [int]$system.BuildNumber
     os = $system.Caption
     models = Get-LocalDriveInfo $models

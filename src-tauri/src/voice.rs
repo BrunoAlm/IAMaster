@@ -55,6 +55,14 @@ pub fn stable_chunks(text: &str, finished: bool, in_code: &mut bool) -> (Vec<Str
             consumed = offset;
             continue;
         }
+        if line.trim_start().starts_with("[[criar-pasta:") {
+            if !complete { break; }
+            push(&mut chunks, &pending);
+            pending.clear();
+            offset = line_end;
+            consumed = offset;
+            continue;
+        }
         // Emit sentences inside the line; the remainder stays pending.
         let mut start = 0;
         let chars: Vec<(usize, char)> = line.char_indices().collect();
@@ -166,6 +174,13 @@ mod tests {
         assert_eq!(all("Sim. Claro.\nPróxima linha."), vec!["Sim. Claro.", "Próxima linha."]);
     }
 
+    #[test]
+    fn folder_actions_are_not_spoken() {
+        let text="Confirme a pasta.\n[[criar-pasta:C:\\nome. confidencial]]";
+        assert_eq!(stable_chunks(text,true,&mut false).0,vec!["Confirme a pasta."]);
+        assert_eq!(engines::readable_text(text).0, "Confirme a pasta.");
+        assert!(stable_chunks("[[criar-pasta:C:\\nome. ",false,&mut false).0.is_empty());
+    }
     #[test]
     fn code_blocks_and_links_are_not_narrated_even_across_deltas() {
         let mut code = false;

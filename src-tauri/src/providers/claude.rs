@@ -128,7 +128,7 @@ impl Client {
             "stream-json",
             "--include-partial-messages",
             "--tools",
-            "",
+            if turn.web { "WebSearch" } else { "" },
             "--strict-mcp-config",
             "--mcp-config",
             "{\"mcpServers\":{}}",
@@ -145,6 +145,7 @@ impl Client {
         .into_iter()
         .map(str::to_string)
         .collect();
+        if turn.web {args.extend(["--allowedTools".into(),"WebSearch".into()]);}
         args.extend([
             "--model".into(),
             turn.model.clone(),
@@ -196,7 +197,7 @@ impl Client {
                 let e = process::read_json(&mut output).await?;
                 match e["type"].as_str().unwrap_or("") {
                     "system" if e["subtype"] == "init" => {
-                        if e["tools"].as_array().is_some_and(|a| !a.is_empty())
+                        if e["tools"].as_array().is_some_and(|a| a.iter().any(|name| !turn.web || name!="WebSearch"))
                             || e["mcp_servers"].as_array().is_some_and(|a| !a.is_empty())
                         {
                             return Err(
@@ -222,13 +223,16 @@ impl Client {
                             turn.emit(Update::Text(delta.into())).await?;
                         }
                     }
+                    "stream_event" if initialized && e["event"]["type"]=="message_start" => {streamed=false;}
                     "assistant" if initialized => {
                         if let Some(model) = e["message"]["model"].as_str() {
                             turn.report_model(model).await?;
                         }
                         if let Some(blocks) = e["message"]["content"].as_array() {
                             for b in blocks {
-                                if b["type"] == "tool_use" {
+                                #[cfg(test)]
+                                if b["type"] == "tool_use" && b["name"]=="WebSearch" {turn.emit(Update::SearchObserved).await?;}
+                                if b["type"] == "tool_use" && (!turn.web || b["name"]!="WebSearch") {
                                     return Err(
                                         "Claude tentou usar ferramenta. Execução bloqueada.".into(),
                                     );

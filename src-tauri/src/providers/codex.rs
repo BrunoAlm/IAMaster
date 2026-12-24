@@ -60,6 +60,8 @@ impl Client {
         .map_err(|_| "Não foi possível configurar o perfil Codex.")?;
         let mut args = Vec::new();
         for (key, value) in chat_config().as_object().ok_or("Configuração inválida.")? {
+            // Search permission belongs to each conversation, never to the shared process.
+            if matches!(key.as_str(), "web_search" | "features.code_mode_host") { continue; }
             args.extend(["-c".to_string(), format!("{key}={value}")]);
         }
         args.push("app-server".into());
@@ -69,7 +71,7 @@ impl Client {
             &args,
             false,
         )?)?;
-        rpc.call("initialize", json!({"clientInfo":{"name":"iamaster","title":"IAMaster","version":"0.1.0"},"capabilities":{"experimentalApi":false}})).await?;
+        rpc.call("initialize", json!({"clientInfo":{"name":"iamaster","title":"IAMaster","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":false}})).await?;
         rpc.write(json!({"method":"initialized","params":{}}))
             .await?;
         Ok(rpc)
@@ -181,7 +183,13 @@ impl Client {
         let execute = async {
             rpc.clear_events();
             let mut config = chat_config(); config["features.image_generation"] = json!(turn.generate_image);
-            let instructions = if turn.generate_image { "Gere a imagem solicitada usando somente a ferramenta oficial de geração de imagens. Não execute comandos nem acesse outros arquivos ou ferramentas." } else { "Você é um assistente de conversa e brainstorm. Analise somente as imagens anexadas. Não use ferramentas nem acesse outros arquivos." };
+            if turn.web {
+                // Recent Codex clients route even hosted web searches through this dispatcher.
+                // Keep the read-only sandbox, shell disabled and host requests denied.
+                config["features.code_mode_host"] = json!(true);
+                config["web_search"] = json!("live");
+            }
+            let instructions = if turn.generate_image { "Gere a imagem solicitada usando somente a ferramenta oficial de geração de imagens. Não execute comandos nem acesse outros arquivos ou ferramentas." } else { "Você é um assistente do IAMaster. Analise as mensagens, dados do PC fornecidos e imagens anexadas. Use a pesquisa web quando habilitada. Não execute comandos nem leia outros arquivos." };
             let mut options = json!({"model":turn.model,"cwd":self.profile.join("workspace"),"sandbox":"read-only","approvalPolicy":"on-request","config":config,"baseInstructions":instructions});
             let method = if let Some(b) = &turn.binding {
                 options["threadId"] = json!(b.session_id);
@@ -222,7 +230,10 @@ impl Client {
                 match method {
                     "item/started" | "item/completed" => {
                         let item = &p["item"]; let kind = item["type"].as_str().unwrap_or("");
-                        if ["commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "webSearch", "imageView", "collabAgentToolCall", "computerUse"].contains(&kind) { return Err("O cliente tentou usar uma ferramenta fora do escopo de chat/imagens. Execução bloqueada.".into()); }
+                        if ["commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "imageView", "collabAgentToolCall", "computerUse"].contains(&kind) { return Err("O cliente tentou usar uma ferramenta fora do escopo de chat/imagens. Execução bloqueada.".into()); }
+                        #[cfg(test)]
+                        if kind=="webSearch" && method=="item/completed" {turn.emit(Update::SearchObserved).await?;}
+                        if kind=="webSearch" && !turn.web { return Err("Pesquisa web desativada.".into()); }
                         if kind == "imageGeneration" {
                             if !turn.generate_image { return Err("O cliente tentou gerar uma imagem sem uma solicitação explícita.".into()); }
                             if method == "item/started" { turn.emit(Update::ImageProgress).await?; }

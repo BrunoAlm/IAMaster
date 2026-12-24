@@ -96,6 +96,12 @@ pub struct Conversation {
     pub auto_read: bool,
     #[serde(default)]
     pub brainstorm: bool,
+    #[serde(default)]
+    pub pc_access: bool,
+    #[serde(default)]
+    pub web_access: bool,
+    #[serde(default)]
+    pub last_folder: Option<String>,
 }
 impl Conversation {
     pub fn new() -> Self {
@@ -111,6 +117,9 @@ impl Conversation {
             draft_media: vec![],
             auto_read: false,
             brainstorm: false,
+            pc_access: false,
+            web_access: false,
+            last_folder: None,
         }
     }
 }
@@ -320,6 +329,10 @@ pub enum Command {
     RemoveEngine { id: String },
     #[serde(rename = "media.cancel")]
     CancelMediaJob { id: String },
+    #[serde(rename = "conversation.access")]
+    Access { id:String, pc:bool, web:bool },
+    #[serde(rename = "conversation.folder")]
+    Folder { id:String, message:String, path:String },
     #[serde(rename = "conversation.brainstorm")]
     Brainstorm { id: String, enabled: bool },
     #[serde(rename = "voice.start")]

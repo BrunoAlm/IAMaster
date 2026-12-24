@@ -2,6 +2,12 @@
 
 Aplicativo Windows para conversar e fazer brainstorm com contas próprias Claude e Codex ou modelos locais no Ollama.
 
+## Recursos da conversa
+
+Ative **PC** no topo da conversa antes de enviar uma mensagem ou iniciar a voz. O IAMaster envia ao modelo dados do Windows, CPU, placa-mãe, BIOS, GPU, driver, RAM e espaço disponível. Para criar uma pasta, peça o caminho completo e confira a proposta antes de clicar em **Confirmar criação**. O aplicativo cria uma pasta por vez em um diretório local existente, sem executar comandos da resposta.
+
+Ative **Web** para permitir buscas pela assinatura Claude ou Codex. A disponibilidade depende do cliente, do modelo e da conta. Os dois controles começam desligados e ficam salvos por conversa. Desativá-los não remove informações já enviadas do histórico.
+
 ## Modelos locais
 
 Abra **Modelos locais** na barra lateral e escolha um modelo. A tela estima a compatibilidade com o Windows, a RAM instalada e o espaço em disco. Expanda **Hardware detectado** para consultar o processador e a GPU.
@@ -11,6 +17,8 @@ Abra **Modelos locais** na barra lateral e escolha um modelo. A tela estima a co
 3. Confira o nome e o tamanho do modelo e clique em **Confirmar instalação**. O IAMaster solicita o download ao Ollama. Quando terminar, escolha **Usar em nova conversa**.
 
 Em **Explorar modelos**, pesquise por nome ou uso e ordene por populares ou recentes. O catálogo consulta as páginas públicas da biblioteca do Ollama a cada 24 horas ao abrir a tela, com atualização manual e cópia local para uso offline. **Encontrar meu modelo** salva suas preferências neste PC e filtra sugestões por objetivo, tamanho, memória e disco. As estimativas usam o número de parâmetros e podem variar com a quantização. O chat de instalação envia o perfil e sugestões à assinatura junto com sua pergunta.
+
+O filtro **Sem censura** agrupa modelos de texto, imagem e áudio segundo a descrição dos autores. A busca da comunidade consulta o Hugging Face por categoria e mantém uma cópia local por 24 horas. Os resultados de imagem e áudio abrem páginas externas. O instalador integrado atende aos modelos de texto do Ollama.
 
 Para modelos já instalados, basta verificar a conexão e selecionar **Ollama · Local** na conversa. O conector usa a porta local 11434, aceita texto e não requer assinatura para conversar. Modelos de embeddings ou sem suporte a chat podem aparecer na lista e falhar ao responder. Confira a licença de cada modelo antes de usá-lo.
 

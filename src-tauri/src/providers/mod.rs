@@ -18,6 +18,8 @@ pub struct Snapshot {
     pub quotas: Vec<Quota>,
 }
 pub enum Update {
+    #[cfg(test)]
+    SearchObserved,
     Session(String),
     Model(String),
     Text(String),
@@ -32,6 +34,7 @@ pub struct Turn {
     pub parts: Vec<TurnPart>,
     pub local_history: Vec<Message>,
     pub generate_image: bool,
+    pub web: bool,
     pub binding: Option<Binding>,
     pub updates: mpsc::Sender<Update>,
     pub cancel: CancellationToken,
