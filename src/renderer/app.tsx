@@ -32,8 +32,6 @@ import {
   Activity,
   AudioLines,
   Monitor,
-  Globe,
-  FolderPlus,
   RefreshCw,
   Bot,
   UserPlus,
@@ -557,44 +555,6 @@ function App() {
             <span>{chat?.model || 'Escolher modelo'}</span>
             <ChevronDown />
           </button>
-          {chat && (
-            <div className="chat-access" role="group" aria-label="Recursos da conversa">
-              <button
-                aria-pressed={!!chat.pcAccess}
-                disabled={!!currentRun || voiceActive}
-                title="Compartilhar hardware, BIOS e espaço em disco com o modelo nesta conversa. A criação de pastas exige confirmação."
-                onClick={() =>
-                  void command({
-                    type: 'conversation.access',
-                    id: chat.id,
-                    pc: !chat.pcAccess,
-                    web: !!chat.webAccess,
-                  })
-                }
-              >
-                <Monitor /> PC
-              </button>
-              <button
-                aria-pressed={chat.provider !== 'ollama' && !!chat.webAccess}
-                disabled={!!currentRun || voiceActive || chat.provider === 'ollama'}
-                title={
-                  chat.provider === 'ollama'
-                    ? 'Pesquisa disponível com Claude e Codex'
-                    : 'Permitir pesquisa na internet pela assinatura nesta conversa'
-                }
-                onClick={() =>
-                  void command({
-                    type: 'conversation.access',
-                    id: chat.id,
-                    pc: !!chat.pcAccess,
-                    web: !chat.webAccess,
-                  })
-                }
-              >
-                <Globe /> Web
-              </button>
-            </div>
-          )}
           {!opener && <h1>{chat?.title}</h1>}
           {chat && (
             <details className="chat-menu" ref={menu}>
@@ -655,10 +615,6 @@ function App() {
               {messages.map((m) => {
                 const run = state.runs.find((r) => r.id === m.runId);
                 const a = state.accounts.find((a) => a.id === run?.accountId);
-                const proposal =
-                  m.role === 'assistant' && run?.status === 'completed'
-                    ? /(?:^|\n)\[\[criar-pasta:([^\r\n]+)\]\]$/.exec(m.text.trimEnd())
-                    : null;
                 return (
                   <article key={m.id} className={`message ${m.role}`}>
                     <div className="message-avatar">{m.role === 'user' ? null : <Mark />}</div>
@@ -674,39 +630,13 @@ function App() {
                       )}
                       <MessageMedia message={m} actions={mediaActions} reuseIn={chat?.id} />
                       {m.text ? (
-                        <>
-                          <RichText
-                            text={
-                              m.role === 'user'
-                                ? userQuestion(m.text)
-                                : proposal
-                                  ? m.text.slice(0, proposal.index)
-                                  : m.text
-                            }
-                          />
-                          {proposal && chat && (
-                            <div className="folder-proposal">
-                              <strong>
-                                <FolderPlus /> Criar pasta
-                              </strong>
-                              <code dir="ltr">{proposal[1]}</code>
-                              <button
-                                className="primary-button"
-                                disabled={!!currentRun || !chat.pcAccess}
-                                onClick={() =>
-                                  void command({
-                                    type: 'conversation.folder',
-                                    id: chat.id,
-                                    message: m.id,
-                                    path: proposal[1],
-                                  })
-                                }
-                              >
-                                {chat.pcAccess ? 'Confirmar criação' : 'Ative PC para confirmar'}
-                              </button>
-                            </div>
-                          )}
-                        </>
+                        <RichText
+                          text={
+                            m.role === 'user'
+                              ? userQuestion(m.text)
+                              : m.text.replace(/(?:^|\n)\[\[criar-pasta:[^\n]*$/, '')
+                          }
+                        />
                       ) : (
                         <span className="pending-text">
                           {run?.status === 'queued'

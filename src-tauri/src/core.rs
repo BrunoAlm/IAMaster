@@ -510,31 +510,6 @@ impl Core {
                     tokio::task::spawn_blocking(move || media.import(&bytes, "audio", "Teste de voz.wav", "speech")).await.map_err(|_| "Não foi possível preservar o teste de voz.")?.map(JobOutput::Preview)
                 }.await; let _ = tx.send(Event::JobFinished(job, result)).await; });
             }
-            Command::Access { id, pc, web } => {
-                valid_id(&id)?;
-                let mut chat = self.store.conversation(&id)?;
-                chat.pc_access=pc;
-                chat.web_access=web;
-                self.store.save_chat(&chat)?;
-            }
-            Command::Folder { id, message, path } => {
-                valid_id(&id)?;
-                valid_id(&message)?;
-                let mut chat=self.store.conversation(&id)?;
-                if !chat.pc_access {return Err("Ative PC nesta conversa.".into())}
-                let state=self.store.state()?;
-                let mut answer=state.messages.into_iter().find(|m|m.conversation_id==id && m.id==message && m.role=="assistant").ok_or("Resposta não encontrada.")?;
-                if !state.runs.iter().any(|r|r.conversation_id==id && Some(&r.id)==answer.run_id.as_ref() && r.status=="completed"){
-                    return Err("Aguarde a conclusão da resposta.".into())
-                }
-                let (body,proposed)=crate::desktop::proposal(&answer.text)?;
-                if proposed!=path{return Err("Caminho diferente do sugerido.".into())}
-                crate::desktop::create(&path)?;
-                answer.text=format!("{}\n\nPasta criada pelo IAMaster após confirmação em {}",body.trim_end(),path);
-                chat.last_folder=Some(path);
-                self.store.save_message(&answer)?;
-                self.store.save_chat(&chat)?;
-            }
             Command::Brainstorm { id, enabled } => { valid_id(&id)?; let mut chat = self.store.conversation(&id)?; chat.brainstorm = enabled; self.store.save_chat(&chat)?; }
             Command::VoiceStart { id: chat_id, speed, voice: voice_name } => {
                 valid_id(&chat_id)?;
@@ -750,8 +725,7 @@ impl Core {
             let run = item.run.id.clone();
             let model = item.run.model.clone();
             let generate_image = item.run.generate_image;
-            let web = c.web_access && !local && !generate_image;
-            let pc = c.pc_access && !generate_image;
+            let web = !local && !generate_image;
             let last_folder = c.last_folder;
             let cancel = CancellationToken::new();
             let client = self.client(&account);
@@ -784,7 +758,7 @@ impl Core {
                 if !generate_image {
                     let context=tokio::select! {
                         _=token.cancelled()=>None,
-                        info=crate::desktop::context(pc,web,local,last_folder.as_deref())=>Some(info),
+                        info=crate::desktop::context(local,last_folder.as_deref())=>Some(info),
                     };
                     if let Some(info)=context {parts.insert(0,info);}
                 }
@@ -981,7 +955,24 @@ impl Core {
                     } else {
                         result.err()
                     };
+                    let mut created = None;
+                    if !uncertain && !a.item.run.generate_image && a.item.answer.text.contains("[[criar-pasta:") {
+                        let (body,result) = crate::desktop::apply_folder(&a.item.user.text,&a.item.answer.text);
+                        let status = match result {
+                            Ok(path) => {
+                                created = Some(path.to_owned());
+                                format!("Pasta criada em {path}.")
+                            }
+                            Err(reason) => reason,
+                        };
+                        a.item.answer.text = format!("{body}\n{status}").trim().to_owned();
+                    }
                     self.store.transaction(|| {
+                        if let Some(path) = created {
+                            let mut chat = self.store.conversation(&a.item.run.conversation_id)?;
+                            chat.last_folder = Some(path);
+                            self.store.save_chat(&chat)?;
+                        }
                         self.store.save_run(&a.item.run)?;
                         self.store.save_message(&a.item.answer)?;
                         if uncertain {
@@ -1584,28 +1575,24 @@ mod tests {
         })
     }
     #[test]
-    fn folder_requires_pc_completed_answer_and_exact_confirmation(){
+    fn folder_is_created_only_when_the_requested_turn_succeeds(){
         let mut f=fixture();
         let core=&mut f.core;
-        let c=chat(core,None);
+        let a=account(core,None,0);
+        let c=chat(core,Some(&a));
         let temp=tempfile::tempdir().unwrap();
         let target=temp.path().join("teste do ia master");
-        let path=target.to_str().unwrap().to_string();
-        let mut run=Run{id:id(),conversation_id:c.id.clone(),account_id:None,model:c.model.clone(),reported_model:None,status:"running".into(),error:None,created_at:now(),generate_image:false,image_status:None};
-        let answer=Message{id:id(),conversation_id:c.id.clone(),role:"assistant".into(),text:format!("Confirme\n[[criar-pasta:{path}]]"),created_at:now(),run_id:Some(run.id.clone()),media_ids:vec![],speech:None};
-        core.store.save_message(&answer).unwrap();
-        core.store.save_run(&run).unwrap();
-        let request=|p:&str|Command::Folder{id:c.id.clone(),message:answer.id.clone(),path:p.into()};
-        assert!(core.command(request(&path)).is_err());
-        core.command(Command::Access{id:c.id.clone(),pc:true,web:true}).unwrap();
-        assert!(core.command(request(&path)).is_err());
-        run.status="completed".into();
-        core.store.save_run(&run).unwrap();
-        assert!(core.command(request("C:\\outro")).is_err());
-        assert!(!target.exists());
-        core.command(request(&path)).unwrap();
-        assert!(target.is_dir());
-        assert!(core.command(request(&path)).is_err());
+        let path=target.to_str().unwrap();
+        for success in [false,true] {
+            core.send(SendRequest{conversation_id:c.id.clone(),text:format!("Crie a pasta {path}"),confirm_transfer:false,generate_image:false}).unwrap();
+            core.drain().unwrap();
+            let run=core.active.keys().next().unwrap().clone();
+            core.event(Event::Update(run.clone(),Update::Text(format!("[[criar-pasta:{path}]]")))).unwrap();
+            assert!(!target.exists());
+            core.event(Event::Finished(run,if success {Ok(())} else {Err("interrompido".into())})).unwrap();
+            assert_eq!(target.is_dir(),success);
+        }
+        assert_eq!(core.store.conversation(&c.id).unwrap().last_folder.as_deref(),Some(path));
     }
     #[test]
     fn shared_groups_queue_independent_accounts_run_and_cancel_releases_reservation() {

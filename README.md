@@ -4,9 +4,9 @@ Aplicativo Windows para conversar e fazer brainstorm com contas próprias Claude
 
 ## Recursos da conversa
 
-Ative **PC** no topo da conversa antes de enviar uma mensagem ou iniciar a voz. O IAMaster envia ao modelo dados do Windows, CPU, placa-mãe, BIOS, GPU, driver, RAM e espaço disponível. Para criar uma pasta, peça o caminho completo e confira a proposta antes de clicar em **Confirmar criação**. O aplicativo cria uma pasta por vez em um diretório local existente, sem executar comandos da resposta.
+O chat por texto e voz inclui automaticamente informações do Windows, CPU, placa-mãe, BIOS, GPU, driver, RAM e espaço disponível. Claude e Codex podem pesquisar na web conforme o suporte do modelo e da conta.
 
-Ative **Web** para permitir buscas pela assinatura Claude ou Codex. A disponibilidade depende do cliente, do modelo e da conta. Os dois controles começam desligados e ficam salvos por conversa. Desativá-los não remove informações já enviadas do histórico.
+Para criar uma pasta, peça diretamente, como em **Crie a pasta C:\Projetos\Ideias**. O IAMaster cria uma pasta por vez em um diretório local existente e informa o resultado na conversa. A ação não exige confirmação.
 
 ## Modelos locais
 

@@ -46,8 +46,6 @@ export interface Conversation {
   draftMedia?: string[];
   autoRead?: boolean;
   brainstorm?: boolean;
-  pcAccess?: boolean;
-  webAccess?: boolean;
 }
 export type RunStatus = 'queued' | 'running' | 'completed' | 'cancelled' | 'failed' | 'interrupted';
 export interface Message {
@@ -168,8 +166,6 @@ export type Command =
   | { type: 'conversation.select'; id: string; selection: Selection }
   | { type: 'send'; input: SendRequest }
   | { type: 'cancel'; id: string }
-  | { type: 'conversation.access'; id: string; pc: boolean; web: boolean }
-  | { type: 'conversation.folder'; id: string; message: string; path: string }
   | { type: 'conversation.brainstorm'; id: string; enabled: boolean }
   | { type: 'voice.start'; id: string; speed: number; voice: string }
   | { type: 'voice.pause' | 'voice.resume'; id: string }
