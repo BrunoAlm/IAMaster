@@ -105,6 +105,13 @@ async fn iamaster_media_read(window: tauri::WebviewWindow, core: tauri::State<'_
 }
 
 #[tauri::command]
+async fn harness_pick_folder(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    if window.label() != "main" { return Err("Janela não autorizada.".into()); }
+    tokio::task::spawn_blocking(|| rfd::FileDialog::new().set_title("Escolher pasta de referência do projeto").pick_folder().map(|p|p.to_string_lossy().into_owned()))
+        .await.map_err(|_| "Não foi possível abrir o seletor de pastas.".to_string())
+}
+
+#[tauri::command]
 async fn iamaster_command(
     window: tauri::WebviewWindow,
     core: tauri::State<'_, core::Handle>,
@@ -139,7 +146,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![startup_update, harness_tools::harness_tool, catalog::community_models, catalog::open_model_page, catalog::ollama_catalog, catalog::ollama_size, pc_hardware, ollama_install, ollama_download, iamaster_command, iamaster_media_import, iamaster_media_read])
+        .invoke_handler(tauri::generate_handler![startup_update, harness_pick_folder, harness_tools::harness_tool, catalog::community_models, catalog::open_model_page, catalog::ollama_catalog, catalog::ollama_size, pc_hardware, ollama_install, ollama_download, iamaster_command, iamaster_media_import, iamaster_media_read])
         .build(tauri::generate_context!())
         .expect("Não foi possível iniciar IAMaster")
         .run(|handle, event| {

@@ -279,14 +279,19 @@ function Fields({
         </label>
       )}
       {e.kind === 'project' && (
-        <label>
-          Pasta de referência (opcional)
-          <input
-            placeholder="C:\\Projetos\\MeuProjeto"
-            value={x.path ?? ''}
-            onChange={(a) => extra({ path: a.target.value })}
-          />
-        </label>
+        <div className="h-folder-picker">
+          <label>
+            Pasta de referência (opcional)
+            <input
+              placeholder="Nenhuma pasta selecionada"
+              value={x.path ?? ''}
+              onChange={(a) => extra({ path: a.target.value })}
+            />
+          </label>
+          <button type="button" onClick={() => void invoke<string | null>('harness_pick_folder').then(path => path && extra({ path })).catch(err => alert(String(err)))}>
+            Escolher pasta…
+          </button>
+        </div>
       )}
       {['page', 'folder', 'asset'].includes(e.kind) && (
         <label>

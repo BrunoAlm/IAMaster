@@ -363,3 +363,4 @@
     flex: 1;
   }
 }
+.h-folder-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .55rem; }
