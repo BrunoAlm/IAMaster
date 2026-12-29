@@ -19,7 +19,9 @@ fn attach(child: &Child) -> Result<(), String> {
                     .map_err(|_| "Não foi possível criar a supervisão de processos.")?;
                 let owned = OwnedHandle::from_raw_handle(raw.0);
                 let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                    // Programas que o chat abre continuam vivos quando o IAMaster fecha.
+                    | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
                 SetInformationJobObject(
                     raw,
                     JobObjectExtendedLimitInformation,
@@ -38,6 +40,15 @@ fn attach(child: &Child) -> Result<(), String> {
     // SAFETY: both borrowed process and job handles remain valid for this call.
     unsafe { AssignProcessToJobObject(HANDLE(job.as_raw_handle()), HANDLE(process)) }
         .map_err(|_| "Não foi possível supervisionar o cliente oficial; início bloqueado.".into())
+}
+
+/// Cancelamento: encerra o processo e tudo que ele ainda mantém em execução.
+pub fn kill_tree(pid: u32) {
+    let mut command = std::process::Command::new("taskkill");
+    command.args(["/T", "/F", "/PID", &pid.to_string()]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x08000000);
+    let _ = command.status();
 }
 
 pub fn spawn(mut command: Command) -> Result<Child, String> {

@@ -10,6 +10,12 @@ O chat por texto e voz inclui automaticamente informações do Windows, CPU, pla
 
 Para criar uma pasta, peça diretamente, como em **Crie a pasta C:\Projetos\Ideias**. O IAMaster cria uma pasta por vez em um diretório local existente e informa o resultado na conversa. A ação não exige confirmação.
 
+## Acesso total ao PC
+
+Em qualquer chat, o modelo executa o pedido neste computador, **sem pedir confirmação**: comandos no terminal, leitura e escrita de arquivos, web, instalação e abertura de programas. Claude e Codex usam as ferramentas nativas dos clientes oficiais, com MCP e skills configurados no perfil da conta. Modelos do Ollama que aceitam ferramentas usam as do IAMaster. O uso de cada ferramenta aparece na conversa e **Cancelar** interrompe a execução.
+
+Um erro do modelo ou da transcrição de voz, ou um texto malicioso em uma página, anexo ou documento, pode apagar arquivos sem recuperação ou enviar dados do PC para fora. As saídas das ferramentas são enviadas ao provedor do chat. Controle de mouse e tela ainda não está disponível.
+
 ## Troca automática por cota
 
 Na conversa, abra **⋯ → Troca automática**, ajuste a margem de cota restante (1% a 25%), adicione contas com seus modelos na ordem desejada e selecione **Autorizar troca automática**. A conversa pode ter uma seleção própria ou herdar a configuração de agente, projeto ou Harness global. Cada reserva autorizada pode receber o histórico, os pedidos futuros e o contexto do computador. Para impedir o revezamento nesse chat, volte ao mesmo painel e escolha **Desativar troca automática**.

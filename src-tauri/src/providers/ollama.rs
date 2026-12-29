@@ -1,4 +1,5 @@
 use super::*;
+use super::{tool_note, tools};
 use serde_json::json;
 use std::time::Duration;
 
@@ -160,6 +161,43 @@ pub fn guided(state: &State, run_id: &str, model: &str) -> bool {
         && messages.any(|m| m.role == "assistant" && !m.text.trim().is_empty())
 }
 
+const MAX_ROUNDS: usize = 20;
+
+fn no_tool_support(error: &str) -> bool {
+    error.contains("does not support tools")
+}
+
+/// Uma resposta do modelo: texto transmitido e ferramentas pedidas.
+async fn round(turn: &Turn, messages: &[Value], use_tools: bool) -> Result<(String, Vec<Value>), String> {
+    let mut body = json!({"model":turn.model,"messages":messages,"stream":true});
+    if use_tools { body["tools"] = tools::definitions(); }
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let request = stream("chat", body, 600, move |v| {
+        tx.send(v.clone()).map_err(|_| "Chat encerrado.")?;
+        Ok(v["done"] == true)
+    });
+    let receive = async {
+        let mut reported = false;
+        let mut content = String::new();
+        let mut calls = Vec::new();
+        while let Some(v) = rx.recv().await {
+            let id = v["model"].as_str().ok_or("Ollama não confirmou o modelo.")?;
+            if !reported || id != turn.model {
+                turn.report_model(id).await?;
+                reported = true;
+            }
+            if let Some(s) = v["message"]["content"].as_str().filter(|s| !s.is_empty()) {
+                turn.emit(Update::Text(s.into())).await?;
+                content.push_str(s);
+            }
+            calls.extend(v["message"]["tool_calls"].as_array().into_iter().flatten().cloned());
+        }
+        Ok::<_, String>((content, calls))
+    };
+    let (_, result) = tokio::try_join!(request, receive)?;
+    Ok(result)
+}
+
 pub async fn chat(turn: Turn) -> Result<(), String> {
     let run = async {
         if !refresh().await?.models.iter().any(|m| m.id == turn.model) {
@@ -174,45 +212,39 @@ pub async fn chat(turn: Turn) -> Result<(), String> {
             })
             .collect::<Result<Vec<_>, _>>()?
             .join("\n\n");
-        let mut messages: Vec<_> = turn
+        let mut messages: Vec<Value> = turn
             .local_history
             .iter()
             .map(|m| json!({"role":m.role,"content":m.text}))
             .collect();
         messages.push(json!({"role":"user","content":prompt}));
         turn.emit(Update::Session(String::new())).await?;
-        let mut reported = false;
+        let mut use_tools = true;
         let mut answered = false;
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let request = stream(
-            "chat",
-            json!({"model":turn.model,"messages":messages,"stream":true}),
-            600,
-            move |v| {
-                tx.send(v.clone()).map_err(|_| "Chat encerrado.")?;
-                Ok(v["done"] == true)
-            },
-        );
-        let receive = async {
-            while let Some(v) = rx.recv().await {
-                let id = v["model"]
-                    .as_str()
-                    .ok_or("Ollama não confirmou o modelo.")?;
-                if !reported || id != turn.model {
-                    turn.report_model(id).await?;
-                    reported = true;
+        for _ in 0..MAX_ROUNDS {
+            let (content, calls) = match round(&turn, &messages, use_tools).await {
+                Err(error) if use_tools && no_tool_support(&error) => {
+                    use_tools = false;
+                    turn.emit(Update::Text("_Este modelo local não usa ferramentas; respondo apenas em texto._\n\n".into())).await?;
+                    continue;
                 }
-                if let Some(s) = v["message"]["content"].as_str().filter(|s| !s.is_empty()) {
-                    turn.emit(Update::Text(s.into())).await?;
-                    answered = true;
-                }
+                other => other?,
+            };
+            answered |= !content.is_empty() || !calls.is_empty();
+            if calls.is_empty() {
+                return if answered { Ok(()) } else { Err("O modelo não retornou texto.".into()) };
             }
-            Ok::<_, String>(())
-        };
-        tokio::try_join!(request, receive)?;
-        if !answered {
-            return Err("O modelo não retornou texto.".into());
+            messages.push(json!({"role":"assistant","content":content,"tool_calls":calls}));
+            for call in &calls {
+                let name = call["function"]["name"].as_str().unwrap_or_default();
+                let args = &call["function"]["arguments"];
+                let detail = ["comando", "caminho", "url"].iter().find_map(|k| args[k].as_str()).unwrap_or_default();
+                turn.emit(Update::Text(tool_note(name, detail))).await?;
+                let output = tools::execute(name, args).await;
+                messages.push(json!({"role":"tool","tool_name":name,"content":output}));
+            }
         }
+        turn.emit(Update::Text("\n_Limite de rodadas de ferramentas atingido._".into())).await?;
         Ok(())
     };
     tokio::select! {_=turn.cancel.cancelled()=>Err("Resposta cancelada.".into()),r=run=>r}
@@ -224,6 +256,11 @@ mod tests {
     fn catalog_only() {
         assert!(allowed("mistral:7b"));
         assert!(!allowed("other:latest"));
+    }
+    #[test]
+    fn detects_models_without_tools() {
+        assert!(no_tool_support("Ollama: registry.ollama.ai/library/gemma3:4b does not support tools"));
+        assert!(!no_tool_support("Ollama: model not found"));
     }
     #[test]
     fn skip_remote() {

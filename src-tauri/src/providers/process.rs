@@ -192,6 +192,7 @@ impl Rpc {
         self.backlog.clear();
     }
     pub async fn stop(&mut self) {
+        if let Some(pid) = self.child.id() { super::supervisor::kill_tree(pid); }
         let _ = self.child.kill().await;
     }
 }

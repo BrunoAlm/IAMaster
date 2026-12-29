@@ -807,7 +807,7 @@ impl Core {
             let run = item.run.id.clone();
             let model = item.run.model.clone();
             let generate_image = item.run.generate_image;
-            let web = !local && !generate_image;
+            let web = !local;
             let last_folder = c.last_folder;
             let private_history=local&&(!private.is_empty()||c.workspace.local_only);
             let cancel = CancellationToken::new();

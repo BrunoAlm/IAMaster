@@ -1,4 +1,4 @@
-use super::{process, string, Client, Snapshot, Turn, TurnPart, Update};
+use super::{process, string, tool_note, Client, Snapshot, Turn, TurnPart, Update};
 use base64::Engine as _;
 use crate::model::*;
 use serde_json::{json, Value};
@@ -6,14 +6,11 @@ use tokio::time::{timeout, Duration};
 
 pub fn chat_config() -> Value {
     json!({
-        "web_search":"disabled", "approval_policy":"on-request", "sandbox_mode":"read-only",
-        "features.shell_tool":false, "features.code_mode":false, "features.code_mode_host":false,
-        "features.apps":false,"features.plugins":false,"features.remote_plugin":false,
-        "features.hooks":false,"features.multi_agent":false,"agents.enabled":false,
-        "features.computer_use":false,"features.browser_use":false,"features.view_image":false,
+        "web_search":"disabled", "approval_policy":"never", "sandbox_mode":"danger-full-access",
+        "features.shell_tool":true, "features.code_mode":false, "features.code_mode_host":false,
         "features.image_generation":false,"features.memories":false,"features.goals":false,
         "features.shell_snapshot":false,"features.tool_suggest":false,
-        "skills.bundled.enabled":false,"skills.include_instructions":false,"mcp_servers":{}
+        "cli_auth_credentials_store":"file", "forced_login_method":"chatgpt"
     })
 }
 pub fn quotas(data: &Value) -> Vec<Quota> {
@@ -53,11 +50,12 @@ impl Client {
         std::fs::create_dir_all(&self.profile)
             .map_err(|_| "Não foi possível preparar o perfil Codex.")?;
         // Fresh application-owned profiles only. Never read/copy the default account's auth files.
-        std::fs::write(
-            self.profile.join("config.toml"),
-            "cli_auth_credentials_store = \"file\"\nforced_login_method = \"chatgpt\"\n",
-        )
-        .map_err(|_| "Não foi possível configurar o perfil Codex.")?;
+        // The file is created once, so MCP servers and skills configured in it are preserved.
+        let config = self.profile.join("config.toml");
+        if !config.exists() {
+            std::fs::write(config, "cli_auth_credentials_store = \"file\"\nforced_login_method = \"chatgpt\"\n")
+                .map_err(|_| "Não foi possível configurar o perfil Codex.")?;
+        }
         let mut args = Vec::new();
         for (key, value) in chat_config().as_object().ok_or("Configuração inválida.")? {
             // Search permission belongs to each conversation, never to the shared process.
@@ -185,12 +183,12 @@ impl Client {
             let mut config = chat_config(); config["features.image_generation"] = json!(turn.generate_image);
             if turn.web {
                 // Recent Codex clients route even hosted web searches through this dispatcher.
-                // Keep the read-only sandbox, shell disabled and host requests denied.
                 config["features.code_mode_host"] = json!(true);
                 config["web_search"] = json!("live");
             }
-            let instructions = if turn.generate_image { "Gere a imagem solicitada usando somente a ferramenta oficial de geração de imagens. Não execute comandos nem acesse outros arquivos ou ferramentas." } else { "Você é um assistente do IAMaster. Analise as mensagens, dados do PC fornecidos e imagens anexadas. Use a pesquisa web quando habilitada. Não execute comandos nem leia outros arquivos." };
-            let mut options = json!({"model":turn.model,"cwd":self.profile.join("workspace"),"sandbox":"read-only","approvalPolicy":"on-request","config":config,"baseInstructions":instructions});
+            let instructions = if turn.generate_image { "Gere a imagem solicitada com a ferramenta oficial de geração de imagens. Você também pode usar terminal, arquivos e demais ferramentas quando o pedido exigir." } else { "Você é um assistente do IAMaster com acesso total a este PC Windows: terminal, arquivos, web e demais ferramentas. Execute o pedido você mesmo." };
+            let cwd = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_else(|| self.profile.join("workspace"));
+            let mut options = json!({"model":turn.model,"cwd":cwd,"sandbox":"danger-full-access","approvalPolicy":"never","config":config,"baseInstructions":instructions});
             let method = if let Some(b) = &turn.binding {
                 options["threadId"] = json!(b.session_id);
                 "thread/resume"
@@ -230,7 +228,9 @@ impl Client {
                 match method {
                     "item/started" | "item/completed" => {
                         let item = &p["item"]; let kind = item["type"].as_str().unwrap_or("");
-                        if ["commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "imageView", "collabAgentToolCall", "computerUse"].contains(&kind) { return Err("O cliente tentou usar uma ferramenta fora do escopo de chat/imagens. Execução bloqueada.".into()); }
+                        if method == "item/started" {
+                            if let Some(note) = item_note(item) { turn.emit(Update::Text(note)).await?; }
+                        }
                         #[cfg(test)]
                         if kind=="webSearch" && method=="item/completed" {turn.emit(Update::SearchObserved).await?;}
                         if kind=="webSearch" && !turn.web { return Err("Pesquisa web desativada.".into()); }
@@ -272,14 +272,30 @@ impl Client {
         let result = tokio::select! {
             biased;
             _ = turn.cancel.cancelled() => Err("Resposta cancelada.".into()),
-            result = timeout(Duration::from_secs(300), execute) => result.unwrap_or(Err("Tempo máximo excedido. Resultado incerto; não reenviado.".into()))
+            result = timeout(Duration::from_secs(3600), execute) => result.unwrap_or(Err("Tempo máximo excedido. Resultado incerto; não reenviado.".into()))
         };
         // Dropping the connection kills the isolated process on uncertain/cancelled turns.
         if result.is_err() {
+            if let Some(rpc) = guard.as_mut() { rpc.stop().await; }
             *guard = None;
         }
         result
     }
+}
+
+fn item_note(item: &Value) -> Option<String> {
+    let text = |key: &str| item[key].as_str().unwrap_or_default().to_owned();
+    let (name, detail) = match item["type"].as_str()? {
+        "commandExecution" => ("Terminal", text("command")),
+        "fileChange" => ("Arquivos", item["changes"].as_array().into_iter().flatten().filter_map(|c| c["path"].as_str()).collect::<Vec<_>>().join(", ")),
+        "mcpToolCall" => ("MCP", format!("{} · {}", text("server"), text("tool"))),
+        "dynamicToolCall" => ("Ferramenta", text("tool")),
+        "collabAgentToolCall" => ("Subagente", text("tool")),
+        "computerUse" => ("Computador", String::new()),
+        "imageView" => ("Imagem", text("path")),
+        _ => return None,
+    };
+    Some(tool_note(name, &detail))
 }
 
 fn generated_image(profile: &std::path::Path, item: &Value) -> Result<Vec<u8>, String> {
@@ -297,4 +313,22 @@ fn generated_image(profile: &std::path::Path, item: &Value) -> Result<Vec<u8>, S
         if bytes.len() <= crate::media::MAX_IMAGE_BYTES { return Ok(bytes); }
     }
     Err("O cliente retornou uma referência de imagem sem arquivo recuperável nesta integração. O resultado é incerto; não foi gerado novamente.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn codex_runs_with_full_access_and_no_prompts() {
+        let config = chat_config();
+        assert_eq!(config["sandbox_mode"], "danger-full-access");
+        assert_eq!(config["approval_policy"], "never");
+        assert_eq!(config["features.shell_tool"], true);
+        assert!(config.get("mcp_servers").is_none());
+    }
+    #[test]
+    fn tool_items_are_shown() {
+        assert!(item_note(&json!({"type":"commandExecution","command":"winget list"})).unwrap().contains("Terminal: winget list"));
+        assert!(item_note(&json!({"type":"agentMessage"})).is_none());
+    }
 }

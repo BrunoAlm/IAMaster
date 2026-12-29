@@ -3,6 +3,7 @@ mod claude;
 mod codex;
 pub mod process;
 pub(crate) mod supervisor;
+mod tools;
 
 use crate::model::*;
 use serde_json::Value;
@@ -122,6 +123,12 @@ impl Client {
             Provider::Claude => self.claude_turn(turn).await,
         }
     }
+}
+/// Registro de ferramenta na conversa. O bloco cercado não é narrado pela voz.
+fn tool_note(name: &str, detail: &str) -> String {
+    let mut detail: String = detail.replace("```", "'''").chars().take(400).collect();
+    if detail.chars().count() == 400 { detail.push('…'); }
+    format!("\n```ferramenta\n{name}: {detail}\n```\n")
 }
 fn string(v: &Value) -> Option<String> {
     v.as_str().map(str::to_owned)

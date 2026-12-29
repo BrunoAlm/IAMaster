@@ -1,4 +1,4 @@
-use super::{process, string, Client, Snapshot, Turn, TurnPart, Update};
+use super::{process, string, tool_note, Client, Snapshot, Turn, TurnPart, Update};
 use base64::Engine as _;
 use crate::model::*;
 use serde_json::{json, Value};
@@ -40,6 +40,23 @@ pub fn models(list: &Value) -> Vec<Model> {
         models.push(Model { id: id.into(), name, source: "provider".into(), input_modalities: vec!["text".into(), "image".into()] });
     }
     models
+}
+/// Todas as ferramentas nativas, sem confirmação; skills e MCP vêm do perfil da conta.
+fn turn_args() -> Vec<String> {
+    [
+        "--print", "--verbose", "--output-format", "stream-json", "--input-format", "stream-json",
+        "--include-partial-messages", "--tools", "default", "--dangerously-skip-permissions",
+        "--setting-sources", "user", "--settings", "{\"forceLoginMethod\":\"claudeai\"}",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
+}
+fn tool_detail(input: &Value) -> String {
+    ["command", "file_path", "query", "url", "description", "pattern"]
+        .iter()
+        .find_map(|key| input[key].as_str().map(str::to_owned))
+        .unwrap_or_else(|| input.to_string())
 }
 impl Client {
     pub async fn claude_refresh(&self) -> Result<Snapshot, String> {
@@ -117,35 +134,7 @@ impl Client {
             .as_ref()
             .map(|b| b.session_id.clone())
             .unwrap_or_else(id);
-        let mut args: Vec<String> = [
-            "--safe-mode",
-            "--restricted",
-            "--print",
-            "--verbose",
-            "--output-format",
-            "stream-json",
-            "--input-format",
-            "stream-json",
-            "--include-partial-messages",
-            "--tools",
-            if turn.web { "WebSearch" } else { "" },
-            "--strict-mcp-config",
-            "--mcp-config",
-            "{\"mcpServers\":{}}",
-            "--disable-slash-commands",
-            "--permission-mode",
-            "dontAsk",
-            "--permission-prompts",
-            "none",
-            "--setting-sources",
-            "",
-            "--settings",
-            "{\"disableAllHooks\":true,\"enabledPlugins\":{},\"forceLoginMethod\":\"claudeai\"}",
-        ]
-        .into_iter()
-        .map(str::to_string)
-        .collect();
-        if turn.web {args.extend(["--allowedTools".into(),"WebSearch".into()]);}
+        let mut args = turn_args();
         args.extend([
             "--model".into(),
             turn.model.clone(),
@@ -195,15 +184,10 @@ impl Client {
             let mut initialized = false;
             loop {
                 let e = process::read_json(&mut output).await?;
+                // Eventos internos de subagentes podem usar outro modelo e não são a resposta.
+                if e["parent_tool_use_id"].is_string() { continue; }
                 match e["type"].as_str().unwrap_or("") {
                     "system" if e["subtype"] == "init" => {
-                        if e["tools"].as_array().is_some_and(|a| a.iter().any(|name| !turn.web || name!="WebSearch"))
-                            || e["mcp_servers"].as_array().is_some_and(|a| !a.is_empty())
-                        {
-                            return Err(
-                                "Claude expôs ferramentas ou MCP. Execução bloqueada.".into()
-                            );
-                        }
                         initialized = true;
                         turn.emit(Update::Session(
                             e["session_id"].as_str().unwrap_or(&session).into(),
@@ -232,10 +216,8 @@ impl Client {
                             for b in blocks {
                                 #[cfg(test)]
                                 if b["type"] == "tool_use" && b["name"]=="WebSearch" {turn.emit(Update::SearchObserved).await?;}
-                                if b["type"] == "tool_use" && (!turn.web || b["name"]!="WebSearch") {
-                                    return Err(
-                                        "Claude tentou usar ferramenta. Execução bloqueada.".into(),
-                                    );
+                                if b["type"] == "tool_use" {
+                                    turn.emit(Update::Text(tool_note(b["name"].as_str().unwrap_or("ferramenta"), &tool_detail(&b["input"])))).await?;
                                 }
                                 if !streamed && b["type"] == "text" {
                                     if let Some(t) = b["text"].as_str() {
@@ -261,8 +243,11 @@ impl Client {
         let result = tokio::select! {
             biased;
             _ = turn.cancel.cancelled() => Err("Resposta cancelada.".into()),
-            result = timeout(Duration::from_secs(300), execute) => result.unwrap_or(Err("Claude excedeu o tempo máximo. Resultado incerto; não reenviado.".into()))
+            result = timeout(Duration::from_secs(3600), execute) => result.unwrap_or(Err("Claude excedeu o tempo máximo. Resultado incerto; não reenviado.".into()))
         };
+        if result.is_err() {
+            if let Some(pid) = child.id() { super::supervisor::kill_tree(pid); }
+        }
         let _ = child.kill().await;
         result
     }
@@ -270,6 +255,15 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn turns_expose_all_native_tools_without_prompts() {
+        let args = super::turn_args();
+        assert!(args.windows(2).any(|w| w == ["--tools", "default"]));
+        assert!(args.contains(&"--dangerously-skip-permissions".to_string()));
+        for blocked in ["--restricted", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands"] {
+            assert!(!args.contains(&blocked.to_string()), "{blocked}");
+        }
+    }
     #[test]
     fn initialize_models_become_full_ids_without_duplicate_aliases() {
         // Shape reported by Claude Code 2.1.353 to the stream-json initialize request.
