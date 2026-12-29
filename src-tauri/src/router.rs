@@ -61,6 +61,12 @@ impl Scheduler {
         }
         Ok(account)
     }
+    /// Uma geração local por vez. A conexão é verificada na própria execução.
+    pub fn reserve_local(&mut self, run: &str, a: &Account) -> bool {
+        if self.busy(a) { return false; }
+        self.active.insert(run.into(), Self::keys(a));
+        true
+    }
     pub fn release(&mut self, run: &str) {
         self.active.remove(run);
     }

@@ -16,7 +16,7 @@ async fn main() {
     for provider in [Provider::Codex, Provider::Claude] {
         let first = Client::new(provider.clone(), root.join(provider.name()).join("a"));
         let second = Client::new(provider.clone(), root.join(provider.name()).join("b"));
-        let (a, b) = tokio::join!(first.refresh(), second.refresh());
+        let (a, b) = tokio::join!(first.refresh(None), second.refresh(None));
         let fresh = matches!((&a, &b), (Ok(a), Ok(b)) if !a.connected && !b.connected);
         // Do not log out anything if an unexpected credential inheritance was detected.
         let logout = if fresh {
@@ -25,7 +25,7 @@ async fn main() {
             false
         };
         let unchanged = if fresh {
-            second.refresh().await.is_ok_and(|s| !s.connected)
+            second.refresh(None).await.is_ok_and(|s| !s.connected)
         } else {
             false
         };

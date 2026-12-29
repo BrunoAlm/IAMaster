@@ -45,6 +45,18 @@ O filtro **Sem censura** agrupa modelos de texto, imagem e áudio segundo a desc
 
 Para modelos já instalados, basta verificar a conexão e selecionar **Ollama · Local** na conversa. O conector usa a porta local 11434, aceita texto e não requer assinatura para conversar. Modelos de embeddings ou sem suporte a chat podem aparecer na lista e falhar ao responder. Confira a licença de cada modelo antes de usá-lo.
 
+## Imagens locais com o ComfyUI
+
+O IAMaster gera imagens pelo [ComfyUI](https://comfy.org/download) aberto neste PC, sem assinatura e em qualquer conversa.
+
+1. Instale o ComfyUI e coloque um modelo `.safetensors` na pasta `models/checkpoints` dele. Com 4 GB de memória de vídeo, comece por um modelo SD 1.5. SDXL funciona, mas é mais lento.
+2. Abra o ComfyUI, depois **Imagem local** na barra lateral, e clique em **Atualizar**. O IAMaster procura nas portas 8188 e 8000. Outra porta pode ser informada em **Avançado**.
+3. Escolha o modelo e o formato. Na conversa, descreva a imagem, de preferência em inglês, e clique no pincel.
+
+O tipo do modelo (SD 1.5 ou SDXL) define o tamanho da imagem e é detectado pelo arquivo. Se a detecção errar, escolha o tipo em **Avançado**. **Interromper** cancela somente a geração do IAMaster na fila do ComfyUI. Em placas com menos de 8 GB, o IAMaster descarrega os modelos do Ollama antes de gerar. Se havia algum carregado, também libera a memória do ComfyUI ao terminar.
+
+A descrição e a imagem ficam no histórico deste PC e não são enviadas aos modelos de conversa. Para mostrar uma imagem a um modelo com visão, clique em **Usar novamente** e envie a mensagem.
+
 **Etapa 3 em desenvolvimento**, por autorização do usuário mesmo com os testes das etapas 1 e 2 pendentes. Arquitetura: **Tauri 2 + Rust + React/TypeScript + SQLite**, sem Pi. O código inclui imagens, gravação, transcrição/voz local, exportação, **conversa por voz contínua para brainstorm** (envio automático, narração por trechos, interrupção pela fala, apertar para falar) e instalador NSIS. Os testes automatizados das etapas 2 e 3 foram aprovados; a validação manual e com contas reais continua pendente. Consulte o [plano](docs/plano-aplicacao-windows.md), a [base Tauri](docs/etapa-1-tauri.md), os registros das etapas [2](docs/etapa-2-desenvolvimento.md) e [3](docs/etapa-3-desenvolvimento.md) e a [instalação no Windows](docs/instalacao-windows.md).
 
 ## Executar em desenvolvimento

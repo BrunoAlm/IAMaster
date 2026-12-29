@@ -107,7 +107,14 @@ export function ModelPicker({
             <span>
               {m.name}
               <small>
-                {{ codex: 'Codex', claude: 'Claude', ollama: 'Ollama · Local' }[m.provider]}
+                {
+                  {
+                    codex: 'Codex',
+                    claude: 'Claude',
+                    ollama: 'Ollama · Local',
+                    comfyui: 'ComfyUI',
+                  }[m.provider]
+                }
                 {m.id !== m.name ? ' · ' + m.id : ''}
               </small>
             </span>

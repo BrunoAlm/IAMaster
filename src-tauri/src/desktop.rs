@@ -294,6 +294,7 @@ async fn subscription_smoke() {
             parts,
             web: true,
             generate_image: false,
+            image: None,
             local_history: vec![],
             binding: None,
             updates,
