@@ -2,7 +2,8 @@ import { version } from '../../package.json';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { userQuestion } from '../shared/guide';
 import { LocalModels } from './LocalModels';
-import React, { useEffect, useRef, useState } from 'react';
+import { LocalImages } from './LocalImages';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type {
   Account,
@@ -34,6 +35,7 @@ import {
   Monitor,
   RefreshCw,
   Bot,
+  Brush,
   UserPlus,
   ArrowUp,
   ChevronDown,
@@ -73,7 +75,7 @@ declare global {
 const empty: State = { accounts: [], conversations: [], messages: [], runs: [] };
 const date = (time: number) =>
   new Date(time).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
-const names = { codex: 'Codex', claude: 'Claude', ollama: 'Ollama' };
+const names = { codex: 'Codex', claude: 'Claude', ollama: 'Ollama', comfyui: 'ComfyUI' };
 function RichText({ text }: { text: string }) {
   return (
     <div className="rich-text">
@@ -130,7 +132,13 @@ function App() {
       setLocalOpen(false);
     }
   }
-  const [state, setState] = useState<State>(empty);
+  const [full, setState] = useState<State>(empty);
+  // O ComfyUI só gera imagens; fica fora das telas que escolhem contas e modelos de conversa.
+  const state = useMemo(
+    () => ({ ...full, accounts: full.accounts.filter((a) => a.provider !== 'comfyui') }),
+    [full],
+  );
+  const comfy = full.accounts.find((a) => a.provider === 'comfyui');
   const [selected, setSelected] = useState<string | null>(null);
   const [panel, openPanel] = useState<HarnessLocation | null>(null);
   const openChat = (id: string) => {
@@ -175,7 +183,7 @@ function App() {
   const [search, setSearch] = useState('');
   const [notice, setNotice] = useState('');
   const [dialog, setDialog] = useState<
-    'connect' | 'settings' | 'rename' | 'models' | 'accounts' | 'relay' | null
+    'connect' | 'settings' | 'rename' | 'models' | 'accounts' | 'relay' | 'images' | null
   >(null);
   const [renameTitle, setRenameTitle] = useState('');
   const [sidebarWidth, setSidebarWidth] = useState(274);
@@ -343,6 +351,27 @@ function App() {
     } else setNotice(r.error);
     setWorking(false);
   }
+  async function generateLocal() {
+    if (currentRun || working || capturing || voiceActive) return;
+    if (!draft.trim() || !comfy?.models.length) {
+      setDialog('images');
+      return;
+    }
+    setWorking(true);
+    setNotice('');
+    let id = chat?.id;
+    if (!id) {
+      const created = await command({ type: 'conversation.create' });
+      if (created.ok) id = created.createdId;
+    }
+    if (id) {
+      const input = { conversationId: id, text: draft, localImage: true };
+      const r = await command({ type: 'send', input });
+      if (r.ok) setDrafts((old) => ({ ...old, [chat?.id ?? 'unsaved']: '' }));
+      setSelected(id);
+    }
+    setWorking(false);
+  }
   async function connect(event: React.FormEvent) {
     event.preventDefault();
     setWorking(true);
@@ -375,7 +404,7 @@ function App() {
           .toLocaleLowerCase()
           .includes(search.toLocaleLowerCase()),
     );
-  const account = state.accounts.find(
+  const account = full.accounts.find(
     (a) => a.id === (currentRun?.accountId ?? chat?.binding?.accountId),
   );
   async function pickModel(selection: import('../shared/contracts').Selection) {
@@ -491,6 +520,11 @@ function App() {
           <button onClick={localModels}>
             <Download />
             Modelos locais
+          </button>
+          <button onClick={() => setDialog('images')}>
+            <Brush />
+            Imagem local
+            {comfy?.connected && <span className="local-dot" />}
           </button>
           <button onClick={() => setDialog('accounts')}>
             <CircleUserRound />
@@ -673,7 +707,7 @@ function App() {
             <div className="message-column">
               {messages.map((m) => {
                 const run = state.runs.find((r) => r.id === m.runId);
-                const a = state.accounts.find((a) => a.id === run?.accountId);
+                const a = full.accounts.find((a) => a.id === run?.accountId);
                 return (
                   <article key={m.id} className={`message ${m.role}`}>
                     <div className="message-avatar">{m.role === 'user' ? null : <Mark />}</div>
@@ -739,7 +773,9 @@ function App() {
                           {run?.status === 'queued'
                             ? 'Na fila · aguardando a conta ficar disponível'
                             : run?.status === 'running'
-                              ? 'Pensando…'
+                              ? run.localImage
+                                ? 'Gerando imagem neste PC…'
+                                : 'Pensando…'
                               : 'Sem resposta textual.'}
                         </span>
                       )}
@@ -760,13 +796,15 @@ function App() {
                               <Copy />
                             </button>
                           )}
-                          <SpeechControl
-                            message={m}
-                            run={run}
-                            autoRead={Boolean(chat?.autoRead) && !voiceActive}
-                            enabled={!capturing && !voiceActive}
-                            actions={mediaActions}
-                          />
+                          {!run?.localImage && (
+                            <SpeechControl
+                              message={m}
+                              run={run}
+                              autoRead={Boolean(chat?.autoRead) && !voiceActive}
+                              enabled={!capturing && !voiceActive}
+                              actions={mediaActions}
+                            />
+                          )}
                           {run?.status === 'cancelled' && (
                             <span>
                               {voiceTurnFor(state, run.id)?.status === 'interrupted'
@@ -817,6 +855,7 @@ function App() {
                         </div>
                       )}
                       {m.role === 'assistant' &&
+                        !run?.localImage &&
                         ['waiting', 'generating'].includes(run?.imageStatus ?? '') && (
                           <p role="status">
                             Gerando imagem no provedor… O arquivo será mostrado quando for recebido.
@@ -940,6 +979,15 @@ function App() {
                 </button>
               ) : (
                 <>
+                  <button
+                    className="outline-button"
+                    disabled={working || capturing || voiceActive}
+                    title="Gerar imagem neste PC com o ComfyUI"
+                    onClick={() => void generateLocal()}
+                    aria-label="Gerar imagem local"
+                  >
+                    <Brush />
+                  </button>
                   {chat?.provider === 'codex' && (
                     <button
                       className="outline-button"
@@ -1019,6 +1067,7 @@ function App() {
                 rename: { title: 'Renomear conversa', icon: PencilLine },
                 models: { title: 'Escolher modelo', icon: Sparkles },
                 relay: { title: 'Troca automática nesta conversa', icon: Settings2 },
+                images: { title: 'Imagem local', icon: Brush },
               }[dialog]}
             />
             {notice && (
@@ -1062,6 +1111,8 @@ function App() {
                   )}
                 </>
               )
+            ) : dialog === 'images' ? (
+              <LocalImages account={comfy} command={command} />
             ) : dialog === 'models' ? (
               <ModelPicker
                 accounts={state.accounts}

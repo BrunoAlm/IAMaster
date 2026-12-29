@@ -28,7 +28,7 @@ impl Core {
         self.runtime.spawn(async move {
             let (updates, mut rx) = mpsc::channel(32);
             let turn = Turn {
-                web: false, generate_image: false, model, binding: None,
+                web: false, generate_image: false, image: None, model, binding: None,
                 parts: vec![crate::providers::TurnPart::Text(prompt)],
                 updates, local_history: vec![], cancel: cancel.clone(),
             };
@@ -84,7 +84,7 @@ pub(super) fn for_turn(
     let history = state
         .messages
         .iter()
-        .filter(|m| m.conversation_id == chat.id)
+        .filter(|m| m.conversation_id == chat.id && !super::local_image(state, m))
         .flat_map(|m| &m.media_ids);
     let mut vision = false;
     for id in attachments.iter().chain(history) {

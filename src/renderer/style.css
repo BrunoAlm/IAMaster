@@ -700,3 +700,6 @@ small {
 .modal .voice-settings .voice-choice {
   margin: var(--s2) 0 0;
 }
+.image-advanced > :not(summary) {
+  margin-top: var(--s3);
+}

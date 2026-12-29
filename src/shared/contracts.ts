@@ -1,4 +1,4 @@
-export type Provider = 'codex' | 'claude' | 'ollama';
+export type Provider = 'codex' | 'claude' | 'ollama' | 'comfyui';
 export interface Model {
   id: string;
   name: string;
@@ -27,6 +27,16 @@ export interface Account {
   models: Model[];
   quotas: Quota[];
   problem: string | null;
+  image?: ImageSettings;
+}
+export interface ImageSettings {
+  port: number | null;
+  checkpoint: string;
+  family: 'auto' | 'sd15' | 'sdxl';
+  format: 'square' | 'portrait' | 'landscape';
+  negative: string;
+  steps: number;
+  cfg: number;
 }
 export interface Binding {
   accountId: string;
@@ -130,6 +140,7 @@ export interface Run {
   error: string | null;
   createdAt: number;
   generateImage?: boolean;
+  localImage?: boolean;
   imageStatus?: 'waiting' | 'generating' | 'received' | 'failed' | null;
 }
 export interface State {
@@ -261,6 +272,7 @@ export interface AccountPatch {
   priority?: number;
   group?: string | null;
   manualModel?: string;
+  image?: ImageSettings;
 }
 export interface Selection {
   provider: Provider;
@@ -272,6 +284,7 @@ export interface SendRequest {
   text: string;
   confirmTransfer?: boolean;
   generateImage?: boolean;
+  localImage?: boolean;
 }
 export type Command =
   | { type: 'harness.save'; entry: Entry }

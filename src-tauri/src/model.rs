@@ -18,6 +18,8 @@ pub enum Provider {
     Codex,
     Claude,
     Ollama,
+    /// Somente geração de imagens; não conversa.
+    Comfyui,
 }
 impl Provider {
     pub fn name(&self) -> &'static str {
@@ -25,6 +27,7 @@ impl Provider {
             Self::Codex => "codex",
             Self::Claude => "claude",
             Self::Ollama => "ollama",
+            Self::Comfyui => "comfyui",
         }
     }
 }
@@ -70,6 +73,41 @@ pub struct Account {
     pub models: Vec<Model>,
     pub quotas: Vec<Quota>,
     pub problem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<ImageSettings>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImageSettings {
+    /// Ausente: procura nas portas padrão.
+    pub port: Option<u16>,
+    /// Vazio: usa o primeiro modelo disponível.
+    pub checkpoint: String,
+    /// auto | sd15 | sdxl
+    pub family: String,
+    /// square | portrait | landscape
+    pub format: String,
+    pub negative: String,
+    /// Zero: valor recomendado.
+    pub steps: u32,
+    pub cfg: f64,
+}
+impl Default for ImageSettings {
+    fn default() -> Self {
+        Self { port: None, checkpoint: String::new(), family: "auto".into(), format: "square".into(), negative: String::new(), steps: 0, cfg: 0.0 }
+    }
+}
+impl ImageSettings {
+    pub fn validate(&self) -> Result<(), String> {
+        text(&self.checkpoint, 400, true)?;
+        text(&self.negative, 4_000, true)?;
+        if self.port == Some(0) { return Err("Informe uma porta entre 1 e 65535.".into()); }
+        if !["auto", "sd15", "sdxl"].contains(&self.family.as_str()) || !["square", "portrait", "landscape"].contains(&self.format.as_str()) {
+            return Err("Tipo ou formato de imagem inválido.".into());
+        }
+        if self.steps > 100 || !(0.0..=30.0).contains(&self.cfg) { return Err("Use até 100 passos e CFG de 0 a 30.".into()); }
+        Ok(())
+    }
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -180,6 +218,9 @@ pub struct Run {
     pub generate_image: bool,
     #[serde(default)]
     pub image_status: Option<String>,
+    /// Gerada no ComfyUI deste PC. Fica fora do histórico enviado aos modelos de conversa.
+    #[serde(default)]
+    pub local_image: bool,
 }
 impl Run {
     pub fn active(&self) -> bool {
@@ -407,6 +448,7 @@ pub struct AccountPatch {
     #[serde(default, deserialize_with = "present_value")]
     pub group: Option<Value>,
     pub manual_model: Option<String>,
+    pub image: Option<ImageSettings>,
 }
 fn present_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
     Value::deserialize(d).map(Some)
@@ -427,6 +469,8 @@ pub struct SendRequest {
     pub confirm_transfer: bool,
     #[serde(default)]
     pub generate_image: bool,
+    #[serde(default)]
+    pub local_image: bool,
 }
 
 pub fn text(value: &str, max: usize, empty: bool) -> Result<(), String> {

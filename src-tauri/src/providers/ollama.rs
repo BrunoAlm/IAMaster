@@ -57,6 +57,28 @@ pub async fn refresh() -> Result<Snapshot, String> {
     })
 }
 
+/// Libera a memória da placa. Retorna se havia algum modelo carregado.
+pub(super) async fn unload() -> bool {
+    let loaded = async {
+        let bytes = client(5).ok()?.get(format!("{BASE}/ps")).send().await.ok()?.bytes().await.ok()?;
+        let data: Value = serde_json::from_slice(&bytes).ok()?;
+        Some(data["models"].as_array()?.iter().filter_map(|m| string(&m["name"])).collect::<Vec<_>>())
+    }
+    .await
+    .unwrap_or_default();
+    for model in &loaded {
+        if let Ok(client) = client(30) {
+            let _ = client
+                .post(format!("{BASE}/generate"))
+                .header("Content-Type", "application/json")
+                .body(json!({"model":model,"keep_alive":0}).to_string())
+                .send()
+                .await;
+        }
+    }
+    !loaded.is_empty()
+}
+
 async fn stream(
     path: &str,
     body: Value,

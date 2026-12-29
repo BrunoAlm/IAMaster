@@ -68,6 +68,12 @@ async fn ollama_download(window: tauri::WebviewWindow) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn comfyui_download(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" { return Err("Janela não autorizada.".into()); }
+    open::that("https://comfy.org/download").map_err(|_| "Abra https://comfy.org/download".into())
+}
+
+#[tauri::command]
 async fn ollama_install(window: tauri::WebviewWindow, core: tauri::State<'_, core::Handle>, model: String, guide_run: String, progress: tauri::ipc::Channel<String>) -> Result<(), String> {
     if window.label() != "main" { return Err("Janela não autorizada.".into()); }
     let mut reply = core.command(model::Command::State).await;
@@ -146,7 +152,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![startup_update, harness_pick_folder, harness_tools::harness_tool, catalog::community_models, catalog::open_model_page, catalog::ollama_catalog, catalog::ollama_size, pc_hardware, ollama_install, ollama_download, iamaster_command, iamaster_media_import, iamaster_media_read])
+        .invoke_handler(tauri::generate_handler![startup_update, harness_pick_folder, harness_tools::harness_tool, catalog::community_models, catalog::open_model_page, catalog::ollama_catalog, catalog::ollama_size, pc_hardware, ollama_install, ollama_download, comfyui_download, iamaster_command, iamaster_media_import, iamaster_media_read])
         .build(tauri::generate_context!())
         .expect("Não foi possível iniciar IAMaster")
         .run(|handle, event| {
