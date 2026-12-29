@@ -120,6 +120,59 @@ try {
     await pause(100);
   }
   assert.equal(await evaluate(`document.body.textContent.includes('Teste Tauri e SQLite')`), true, 'Evento Rust deve atualizar o React.');
+  const relay = await evaluate(`(async () => {
+    document.querySelector('.chat-menu summary').click();
+    [...document.querySelectorAll('.chat-menu button')].find(b => b.textContent.includes('Troca automática')).click();
+    await new Promise(done => setTimeout(done, 200));
+    const dialog = document.querySelector('.modal');
+    const permissions = [...dialog.querySelectorAll('input[type=checkbox]')];
+    const result = {
+      margin: dialog.querySelector('input[type=range]').value,
+      optIns: permissions.map(p => p.checked),
+      noTargets: dialog.querySelector('.primary-button').disabled,
+      fits: dialog.scrollWidth <= dialog.clientWidth
+    };
+    dialog.querySelector('.modal-close').click();
+    return result;
+  })()`);
+  assert.deepEqual(relay, { margin: '1', optIns: [false, false], noTargets: true, fits: true });
+  const workspace = await evaluate(`(async () => {
+    const wait = async (get) => {for(let n=0;n<100;n++){const e=get(); if(e)return e;await new Promise(r=>setTimeout(r,60));}throw Error('Elemento ausente');};
+    const button = (root,text) => wait(()=>[...document.querySelectorAll(root+' button')].find(b=>b.textContent.trim()===text));
+    const write = (el,value) => {Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}))};
+    try{
+      (await button('.sidebar','Novo projeto')).click();
+      write(await wait(()=>document.querySelector('.h-panel fieldset input')),'Ilha de teste');
+      (await button('.h-panel','Salvar')).click();
+      await wait(()=>document.querySelector('.h-panel header b')?.textContent==='Ilha de teste');
+      (await button('.h-panel nav','Conhecimento')).click();
+      (await button('.h-content','Página')).click();
+      write(await wait(()=>document.querySelector('.h-panel fieldset input')),'Guia da ilha');
+      write(document.querySelector('.h-panel textarea'),'As pontes ficam ao sul.');
+      (await button('.h-panel','Salvar')).click();
+      const page=await button('.h-content','Guia da ilha');
+      const fit=document.querySelector('.h-content').scrollWidth<=document.querySelector('.h-content').clientWidth+1;
+      page.click();
+      await wait(()=>document.querySelector('.h-panel textarea'));
+      const body=document.querySelector('.h-panel textarea').value;
+      return {body,fit}
+    }catch(e){return {error:String(e),text:document.body.innerText.slice(0,700)}}
+  })()`);
+  assert.deepEqual(workspace,{body:'As pontes ficam ao sul.',fit:true});
+  const proof=await cdp('Page.captureScreenshot',{format:'png'});
+  writeFileSync(join(output,'harness.png'),Buffer.from(proof.data,'base64'));
+  await evaluate(`(async()=>{
+    const area=document.querySelector('.h-panel textarea');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(area,'As pontes ficam ao norte.');
+    area.dispatchEvent(new Event('input',{bubbles:true}));
+    await new Promise(done=>setTimeout(done,30));
+    document.querySelector('.h-panel header button').click();
+    for(let i=0;i<100&&document.querySelector('.h-panel');i++)await new Promise(done=>setTimeout(done,50));
+  })()`);
+  assert.ok((await command({type:'state'})).state.entries.some(e=>e.kind==='page' && e.body.includes('ao norte')));
+  const project=(await command({type:'state'})).state.entries.find(e=>e.kind==='project');
+  assert.ok(project);
+  await command({type:'harness.chat',id,workspace:{project:project.id}});
   const imported = await evaluate(`(async () => {
     const canvas = document.createElement('canvas'); canvas.width = 2; canvas.height = 2;
     const blob = await new Promise(done => canvas.toBlob(done, 'image/png'));
@@ -150,6 +203,20 @@ try {
   await stop(); await pause(1000); await start();
   const restored = await command({ type: 'state' });
   assert.equal(restored.state.conversations[0].id, id);
+  assert.equal(restored.state.conversations[0].workspace.project, project.id);
+  assert.ok(restored.state.entries.some(e=>e.project===project.id && e.kind==='page' && e.body==='As pontes ficam ao norte.'));
+  const history=(await command({type:'harness.history',project:project.id})).state.revisions;
+  assert.ok(history.every(e=>e.project===project.id));
+  assert.ok(history.some(e=>e.kind==='page' && e.body==='As pontes ficam ao sul.'));
+  const tool = (await command({type:'harness.save',entry:{kind:'tool',title:'Git de teste',project:project.id,extra:{driver:'git'}}})).createdId;
+  const call = {id:tool,project:project.id,revision:1,tool:'',args:{marker:'argumento-privado'}};
+  const failure = await evaluate(`window.__TAURI_INTERNALS__.invoke('harness_tool',${JSON.stringify(call)}).catch(e=>String(e))`);
+  assert.match(failure,/pasta do projeto/);
+  const audit=(await command({type:'harness.history',project:project.id})).state.revisions.filter(e=>e.origin===tool);
+  assert.deepEqual(audit.map(e=>e.author),['Execução iniciada','Falha ou resultado incerto']);
+  assert.ok(!JSON.stringify(audit).includes('argumento-privado'));
+  await command({type:'harness.forget',id:project.id,revision:project.revision});
+  assert.equal((await command({type:'harness.history',project:project.id})).state.revisions.length,0);
   assert.equal(restored.state.conversations[0].draft, 'Rascunho de teste sem conta ou prompt remoto.');
   assert.equal(restored.state.runs.length, 0);
   assert.equal(restored.state.conversations[0].draftMedia.includes(imageId), true);
@@ -158,7 +225,7 @@ try {
   await command({ type: 'conversation.delete', id });
   assert.equal((await command({ type: 'state' })).state.conversations.length, 0);
   assert.equal((await command({ type: 'state' })).state.media.length, 0);
-  writeFileSync(join(output, 'report.json'), JSON.stringify({ ok: true, checks: ['WebView2/React', 'temas e controles de áudio', 'comando Tauri', 'botão de novo chat', 'evento Rust para React', 'importação binária de PNG', 'microfone sintético e AudioWorklet', 'áudio preservado sem STT', 'SQLite/mídias após encerramento abrupto', 'exclusão e referências'], remotePrompts: 0, realMicrophone: false }, null, 2));
+  writeFileSync(join(output, 'report.json'), JSON.stringify({ ok: true, checks: ['WebView2/React', 'temas e controles de áudio', 'comando Tauri', 'botão de novo chat', 'evento Rust para React', 'projeto e página com salvamento ao fechar', 'versões após reinício', 'auditoria de falha sem argumentos', 'importação binária de PNG', 'microfone sintético e AudioWorklet', 'áudio preservado sem STT', 'SQLite/mídias após encerramento abrupto', 'exclusão e referências'], remotePrompts: 0, realMicrophone: false }, null, 2));
   console.log(`Smoke Tauri aprovado. Relatório e captura em ${output}`);
 } catch (error) {
   writeFileSync(join(output, 'report.json'), JSON.stringify({ ok: false, error: error.message }, null, 2));

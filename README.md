@@ -1,5 +1,7 @@
 # IAMaster
 
+Veja o [guia da implementação de Projetos, Harness e equipes](docs/harness-implementacao.md) para usar a versão de desenvolvimento e conferir os limites dos testes. O [plano de evolução](docs/plano-harness.md) e a [especificação funcional](docs/harness-especificacao.md) registram o escopo de produto.
+
 Aplicativo Windows para conversar e fazer brainstorm com contas próprias Claude e Codex ou modelos locais no Ollama.
 
 ## Recursos da conversa
@@ -7,6 +9,21 @@ Aplicativo Windows para conversar e fazer brainstorm com contas próprias Claude
 O chat por texto e voz inclui automaticamente informações do Windows, CPU, placa-mãe, BIOS, GPU, driver, RAM e espaço disponível. Claude e Codex podem pesquisar na web conforme o suporte do modelo e da conta.
 
 Para criar uma pasta, peça diretamente, como em **Crie a pasta C:\Projetos\Ideias**. O IAMaster cria uma pasta por vez em um diretório local existente e informa o resultado na conversa. A ação não exige confirmação.
+
+## Troca automática por cota
+
+Na conversa, abra **⋯ → Troca automática**, ajuste a margem de cota restante (1% a 25%), adicione contas com seus modelos na ordem desejada e selecione **Autorizar troca automática**. A conversa pode ter uma seleção própria ou herdar a configuração de agente, projeto ou Harness global. Cada reserva autorizada pode receber o histórico, os pedidos futuros e o contexto do computador. Para impedir o revezamento nesse chat, volte ao mesmo painel e escolha **Desativar troca automática**.
+
+Por padrão, a troca atende conversas digitadas sem anexos. Duas permissões opcionais controlam o que pode ser transferido, inclusive no histórico. Ambas começam desligadas, também para quem já usava o revezamento.
+
+- **Transcrições de voz** permite continuar uma conversa falada em outra conta. O áudio fica local. O microfone é silenciado durante a preparação do resumo e a espera pela reserva. A narração mantém a posição do trecho já processado.
+- **Imagens do chat** permite reenviar as imagens aos modelos que aceitam entrada visual. O conector atual do Ollama aceita apenas texto. A geração de uma nova imagem não é repetida automaticamente.
+
+Se faltar uma permissão necessária, a troca automática fica suspensa naquele pedido. Para uma conversa que reúne falas e imagens, habilite ambas somente se desejar compartilhar esses dados com todas as reservas.
+
+Quando a conta informa pouca cota, o IAMaster usa a próxima conta elegível. Se a resposta já começou e ainda há margem, tenta gerar uma nota com o modelo de origem em uma chamada extra de até 20 segundos. Essa chamada usa trechos do pedido e da resposta. O sucessor recebe o pedido original e a resposta parcial mesmo se a nota falhar. A conversa fica no novo modelo até outra troca.
+
+O percentual pode chegar atrasado ou não estar disponível. O aplicativo também reconhece bloqueios de cota informados pelos conectores. Não há modelo em espera. Uma conta usada só volta no mesmo pedido se estiver na lista autorizada e houver nova medição confirmando renovação da janela esgotada. Se não houver destino elegível, uma resposta ainda em curso pode terminar na origem. Em caso de bloqueio, o progresso permanece no histórico. A troca não garante que outro modelo tenha janela de contexto suficiente ou continue exatamente da última palavra.
 
 ## Modelos locais
 

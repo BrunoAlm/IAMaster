@@ -91,6 +91,15 @@ small {
   box-shadow: var(--focus);
   outline: none;
 }
+.relay-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.relay-row span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
 .modal select {
   appearance: none;
   cursor: pointer;

@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { Conversation, Reply, State, VoiceSession, VoiceStopReason, VoiceTurn } from '../shared/contracts';
 import { importVoice, mediaCommand, readMedia } from './desktop';
 import { claimPlayback, preferences } from './MediaTools';
+import {resolvedRelay} from './RelaySettings';
 import { percentiles, startVoice, type Utterance, type VoiceEngine } from './voice';
 
 type Actions = { state: State; apply(reply: Reply): void; notice(text: string): void };
@@ -43,6 +44,12 @@ export function VoiceConversation({ chat, actions, onActiveChange, resyncDraft }
   const progress = useRef({ turn: '', next: 0, busy: false });
   const interrupted = useRef(new Set<string>());
   const active = session?.status === 'active';
+  const currentRunId = narrationTurn(session)?.runId;
+  const transferring = Boolean(currentRunId && actions.state.runs.some(r => r.id === currentRunId &&
+    ((r.status === 'running' && r.preparingHandoff) || (r.status === 'queued' && r.handoffs?.length))));
+  const micBlocked = useRef(false);
+  micBlocked.current = muted || transferring;
+  useEffect(() => { engine.current?.setMuted(muted || transferring); }, [muted, transferring]);
 
   function apply(reply: Reply) { actionsRef.current.apply(reply); return reply; }
   async function stop(reason: VoiceStopReason, id = sessionRef.current?.id) {
@@ -127,7 +134,7 @@ export function VoiceConversation({ chat, actions, onActiveChange, resyncDraft }
       onDeviceLost: () => { if (disposed) return; actionsRef.current.notice('O microfone foi desconectado. A conversa por voz foi encerrada.'); void handlers.current.stop('device-lost', sessionId); },
     }).then((created) => {
       if (disposed) { created.close(); return; }
-      local = created; engine.current = created; created.setMuted(mutedRef.current); setMicError('');
+      local = created; engine.current = created; created.setMuted(micBlocked.current); setMicError('');
       handlers.current.pump();
     }).catch((error) => {
       if (disposed) return;
@@ -172,7 +179,7 @@ export function VoiceConversation({ chat, actions, onActiveChange, resyncDraft }
     return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); };
   });
 
-  function toggleMute() { const next = !mutedRef.current; setMuted(next); engine.current?.setMuted(next); }
+  function toggleMute() { const next = !mutedRef.current; setMuted(next); engine.current?.setMuted(next || transferring); }
   async function togglePause() {
     const s = sessionRef.current; if (!s) return;
     if (s.status === 'active') { haltAudio(); apply(await mediaCommand({ type: 'voice.pause', id: s.id })); }
@@ -193,6 +200,7 @@ export function VoiceConversation({ chat, actions, onActiveChange, resyncDraft }
         {lastSession?.endReason && lastSession.endReason !== 'user' && <small role="status">Última sessão encerrada: {({ 'chat-change': 'troca de conversa', 'window-closed': 'janela fechada', suspended: 'computador suspenso', locked: 'Windows bloqueado', 'device-lost': 'microfone desconectado', 'app-closed': 'aplicativo fechado', error: 'falha' } as Record<string, string>)[lastSession.endReason] ?? lastSession.endReason}. Reative quando quiser.</small>}
       </> : <div className="voice-confirm" role="dialog" aria-label="Ativar conversa por voz">
         <strong>Conversar por voz com {names[chat.provider]} · {chat.model}</strong>
+        {resolvedRelay(chat,actions.state)?.transcripts && <p>A troca automática pode enviar a transcrição e o histórico às contas de reserva autorizadas.</p>}
         <p>{mode === 'push' ? 'Enquanto você segurar o botão ou a barra de espaço, a fala será gravada; ao soltar,' : `Cada fala concluída após ${(preferences().silenceMs / 1000).toLocaleString('pt-BR')} s de silêncio`} será transcrita neste computador e <b>enviada automaticamente</b> ao modelo e à conta desta conversa. O áudio fica no histórico local. O modelo recebe dados do PC e pode criar a pasta solicitada diretamente.{chat.provider !== 'ollama' && ' A pesquisa na web está ativada.'}</p>
         <p>Falar enquanto a resposta é narrada interrompe a voz e a resposta. Com alto-falantes, prefira fones ou o modo apertar para falar se o aplicativo captar a própria voz.</p>
         <label className="checkbox-label"><input type="checkbox" checked={Boolean(chat.brainstorm)} onChange={(e) => void mediaCommand({ type: 'conversation.brainstorm', id: chat.id, enabled: e.target.checked }).then(apply)} /> Estilo Brainstorm · respostas curtas, uma pergunta por vez</label>
@@ -202,7 +210,7 @@ export function VoiceConversation({ chat, actions, onActiveChange, resyncDraft }
   }
 
   const last = session.turns.at(-1);
-  const phase = session.status === 'paused' ? 'Pausado' : micError ? 'Falha' : muted ? 'Microfone silenciado' : speaking ? 'Ouvindo você…'
+  const phase = session.status === 'paused' ? 'Pausado' : micError ? 'Falha' : transferring ? 'Trocando de modelo · microfone silenciado' : muted ? 'Microfone silenciado' : speaking ? 'Ouvindo você…'
     : last?.status === 'transcribing' ? 'Transcrevendo'
     : last?.status === 'held' ? 'Aguardando o fim da resposta anterior'
     : last?.status === 'sent' ? 'Aguardando resposta'
@@ -212,9 +220,9 @@ export function VoiceConversation({ chat, actions, onActiveChange, resyncDraft }
   const interruptions = session.turns.filter((t) => t.status === 'interrupted' && t.timing.interruptRequestedAt).length;
   return <div className={`voice-panel ${session.status}`} role="region" aria-label="Conversa por voz">
     <div className="voice-status">
-      <span className={`voice-dot ${active && !muted ? 'on' : ''}`} aria-hidden="true" />
+      <span className={`voice-dot ${active && !muted && !transferring ? 'on' : ''}`} aria-hidden="true" />
       <strong role="status" aria-live="polite">{phase}</strong>
-      {active && !muted && <meter min={0} max={1} value={level} aria-label="Nível do microfone" />}
+      {active && !muted && !transferring && <meter min={0} max={1} value={level} aria-label="Nível do microfone" />}
       <small>Falas concluídas são enviadas automaticamente{chat.brainstorm ? ' · estilo Brainstorm' : ''}</small>
     </div>
     {session.pauseReason && session.status === 'paused' && <p className="voice-reason" role="status">{session.pauseReason}</p>}

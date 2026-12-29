@@ -10,6 +10,7 @@ use std::{path::PathBuf, sync::Arc};
 use tokio::sync::{mpsc, Mutex};
 use tokio_util::sync::CancellationToken;
 
+pub const USAGE_LIMIT: &str = "Cota de uso esgotada. Progresso preservado.";
 pub struct Snapshot {
     pub connected: bool,
     pub identity: Option<String>,

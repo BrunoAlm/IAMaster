@@ -59,7 +59,9 @@ import {
   X,
 } from 'lucide-react';
 import { Mark, ModelPicker, Ribbon } from './Workspace';
+import { RelaySettings, resolvedRelay } from './RelaySettings';
 import './workspace.css';
+import { Harness, ProjectRail, fresh, type Location as HarnessLocation } from './Harness';
 window.iamaster = desktop;
 applyTheme();
 
@@ -130,6 +132,12 @@ function App() {
   }
   const [state, setState] = useState<State>(empty);
   const [selected, setSelected] = useState<string | null>(null);
+  const [panel, openPanel] = useState<HarnessLocation | null>(null);
+  const openChat = (id: string) => {
+    setSelected(id);
+    openPanel(null);
+    setNotice('');
+  };
   const [settings, setSettings] = useState('Geral');
   const input = useRef<HTMLTextAreaElement>(null);
   const menu = useRef<HTMLDetailsElement>(null);
@@ -140,7 +148,7 @@ function App() {
         setDialog(null);
         if (menu.current) menu.current.open = false;
       }
-      if (dialog || localOpen) return;
+      if (dialog || localOpen || panel) return;
       if (e.ctrlKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCollapsed(false);
@@ -167,7 +175,7 @@ function App() {
   const [search, setSearch] = useState('');
   const [notice, setNotice] = useState('');
   const [dialog, setDialog] = useState<
-    'connect' | 'settings' | 'rename' | 'models' | 'accounts' | null
+    'connect' | 'settings' | 'rename' | 'models' | 'accounts' | 'relay' | null
   >(null);
   const [renameTitle, setRenameTitle] = useState('');
   const [sidebarWidth, setSidebarWidth] = useState(274);
@@ -217,6 +225,8 @@ function App() {
     return window.iamaster.onChange(refresh);
   }, []);
   const chat = state.conversations.find((c) => c.id === selected);
+  const scope = chat?.workspace?.project ?? '';
+  const projectName = state.entries?.find((e) => e.id === scope)?.title;
   const messages = state.messages.filter((m) => m.conversationId === selected);
   const currentRun = state.runs.find(
     (r) => r.conversationId === selected && ['running', 'queued'].includes(r.status),
@@ -404,7 +414,18 @@ function App() {
       className={`workspace ${collapsed ? 'is-collapsed' : ''}`}
       style={collapsed ? undefined : { gridTemplateColumns: `${sidebarWidth}px minmax(0,1fr)` }}
     >
-      <aside className="sidebar" inert={!!dialog || localOpen}>
+      {panel && (
+        <Harness
+          key={JSON.stringify([panel.tab, panel.project, panel.item?.id, panel.item?.kind])}
+          loc={panel}
+          state={state}
+          chat={chat}
+          command={command}
+          go={openPanel}
+          select={openChat}
+        />
+      )}
+      <aside className="sidebar" inert={!!dialog || localOpen || !!panel}>
         <div className="brand">
           <Mark />
           IAMaster
@@ -436,8 +457,9 @@ function App() {
             <kbd>Ctrl K</kbd>
           )}
         </label>
-        <div className="section-label">Recentes</div>
         <div className="sidebar-content">
+          <ProjectRail state={state} go={openPanel} select={openChat} />
+          <div className="section-label">Recentes</div>
           {!filtered.length && (
             <p className="sidebar-empty">{search ? 'Nenhum resultado' : 'Sem conversas ainda'}</p>
           )}
@@ -453,7 +475,12 @@ function App() {
               }}
             >
               <MessageSquare />
-              <span>{c.title}</span>
+              <span>
+                {c.workspace?.project
+                  ? state.entries?.find((e) => e.id === c.workspace?.project)?.title + ' · '
+                  : ''}
+                {c.title}
+              </span>
               {state.runs.some(
                 (r) => r.conversationId === c.id && ['running', 'queued'].includes(r.status),
               ) && <span className="live-dot" />}
@@ -510,7 +537,7 @@ function App() {
         />
       </aside>
       <main
-        inert={!!dialog || localOpen}
+        inert={!!dialog || localOpen || !!panel}
         className={opener ? 'main-area initial' : 'main-area'}
         onDragOver={(e) => {
           if (e.dataTransfer.types.includes('Files')) e.preventDefault();
@@ -557,6 +584,16 @@ function App() {
           </button>
           {!opener && <h1>{chat?.title}</h1>}
           {chat && (
+            <button
+              className="h-context"
+              title="Contexto ativo"
+              onClick={() => openPanel({ project: scope, tab: 'context' })}
+            >
+              <Settings2 />
+              <span>{projectName ?? 'Contexto'}</span>
+            </button>
+          )}
+          {chat && (
             <details className="chat-menu" ref={menu}>
               <summary aria-label="Ações da conversa" title="Ações da conversa">
                 <Ellipsis />
@@ -574,6 +611,28 @@ function App() {
                 >
                   <PencilLine />
                   Renomear
+                </button>
+                <button disabled={!!currentRun || voiceActive} onClick={() => setDialog('relay')}>
+                  <Settings2 />
+                  Troca automática{resolvedRelay(chat, state) ? ' · ativa' : ''}
+                </button>
+                <button
+                  disabled={!!currentRun || voiceActive}
+                  onClick={() =>
+                    openPanel(
+                      scope
+                        ? { tab: 'conversations', project: scope }
+                        : {
+                            tab: 'project',
+                            project: '',
+                            item: fresh('project', '', chat.title),
+                            link: true,
+                          },
+                    )
+                  }
+                >
+                  <Plus />
+                  {scope ? 'Abrir projeto' : 'Criar projeto com este chat'}
                 </button>
                 <button onClick={() => void command({ type: 'conversation.export', id: chat.id })}>
                   <FileDown />
@@ -627,6 +686,44 @@ function App() {
                               (run?.model ? run.model + ' (não confirmado)' : '')}
                           </span>
                         </div>
+                      )}
+                      {m.role === 'assistant' &&
+                        run?.status === 'running' &&
+                        run.preparingHandoff && (
+                          <div className="message-meta" role="status">
+                            Preparando resumo para a próxima conta…
+                          </div>
+                        )}
+                      {m.role === 'assistant' && run?.checkpoint && (
+                        <details>
+                          <summary>Resumo de continuidade</summary>
+                          <p>{run.checkpoint}</p>
+                        </details>
+                      )}
+                      {m.role === 'assistant' &&
+                        run?.handoffs?.map((route, i) => (
+                          <div key={i} className="message-meta">
+                            Troca por cota · {route}
+                          </div>
+                        ))}
+                      {m.role === 'assistant' && !!run?.context?.sources.length && (
+                        <details>
+                          <summary>Fontes do Harness ({run.context.sources.length})</summary>
+                          {run.context.sources.map((id, i) => {
+                            const e = state.entries?.find((e) => e.id === id);
+                            return e ? (
+                              <button
+                                className="h-source"
+                                key={i}
+                                onClick={() => openPanel({ project: scope, tab: e.kind, item: e })}
+                              >
+                                {e.title}
+                              </button>
+                            ) : (
+                              <small key={i}>Fonte removida</small>
+                            );
+                          })}
+                        </details>
                       )}
                       <MessageMedia message={m} actions={mediaActions} reuseIn={chat?.id} />
                       {m.text ? (
@@ -730,6 +827,39 @@ function App() {
                           Fala transcrita localmente e enviada automaticamente · o provedor recebeu
                           somente o texto
                         </small>
+                      )}
+                      {chat && m.text && (!run || !['queued', 'running'].includes(run.status)) && (
+                        <details className="h-keep">
+                          <summary>Salvar em…</summary>
+                          {(['memory', 'skill', 'agent', 'page'] as const).map((kind) => (
+                            <button
+                              key={kind}
+                              disabled={kind === 'page' && !scope}
+                              onClick={() => {
+                                const snippet = window.getSelection()?.toString() || m.text;
+                                openPanel({
+                                  project: scope,
+                                  tab: kind,
+                                  item: {
+                                    ...fresh(kind, scope, snippet.slice(0, 62)),
+                                    body: snippet,
+                                    origin: chat.id,
+                                    localOnly: true,
+                                  },
+                                });
+                              }}
+                            >
+                              {
+                                {
+                                  memory: 'Memória',
+                                  skill: 'Skill',
+                                  agent: 'Agente',
+                                  page: scope ? 'Conhecimento' : 'Página (crie um projeto)',
+                                }[kind]
+                              }
+                            </button>
+                          ))}
+                        </details>
                       )}
                     </div>
                   </article>
@@ -888,6 +1018,7 @@ function App() {
                 connect: { title: 'Conectar conta', icon: UserPlus },
                 rename: { title: 'Renomear conversa', icon: PencilLine },
                 models: { title: 'Escolher modelo', icon: Sparkles },
+                relay: { title: 'Troca automática nesta conversa', icon: Settings2 },
               }[dialog]}
             />
             {notice && (
@@ -898,7 +1029,40 @@ function App() {
                 </button>
               </div>
             )}
-            {dialog === 'models' ? (
+            {dialog === 'relay' ? (
+              chat && (
+                <>
+                  {!chat.relay && resolvedRelay(chat, state) && (
+                    <p>Reservas herdadas do Harness.</p>
+                  )}
+                  <RelaySettings
+                    key={chat.id}
+                    chat={{ relay: resolvedRelay(chat, state) }}
+                    accounts={state.accounts}
+                    save={(relay) =>
+                      void command({ type: 'conversation.relay', id: chat.id, relay }).then((r) => {
+                        if (r.ok) setDialog(null);
+                      })
+                    }
+                  />
+                  {chat.workspace?.fixed && (
+                    <button
+                      onClick={() =>
+                        void command({
+                          type: 'harness.chat',
+                          id: chat.id,
+                          workspace: { ...chat.workspace, fixed: false },
+                        }).then((r) => {
+                          if (r.ok) setDialog(null);
+                        })
+                      }
+                    >
+                      Voltar às reservas do Harness
+                    </button>
+                  )}
+                </>
+              )
+            ) : dialog === 'models' ? (
               <ModelPicker
                 accounts={state.accounts}
                 chat={chat}

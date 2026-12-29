@@ -253,11 +253,16 @@ impl Client {
                     "turn/completed" if p["turn"]["id"] == turn_id => {
                         return if p["turn"]["status"] == "completed" {
                             Ok(())
+                        } else if p["turn"]["error"]["codexErrorInfo"] == "usageLimitExceeded" {
+                            Err(super::USAGE_LIMIT.into())
                         } else {
                             Err("Codex não concluiu. Texto parcial preservado.".into())
                         };
                     }
                     "error" if p["willRetry"] != true => {
+                        if p["error"]["codexErrorInfo"] == "usageLimitExceeded" {
+                            return Err(super::USAGE_LIMIT.into());
+                        }
                         return Err("Falha no Codex. Verifique conexão e autenticação.".into())
                     }
                     _ => {}

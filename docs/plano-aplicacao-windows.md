@@ -404,6 +404,8 @@ Validação: testes do roteador e da concorrência com cenários de limites comp
 
 ## 10. Escopo posterior
 
+O [plano de evolução do IAMaster](plano-harness.md) organiza projetos, assets, conhecimento, Harness global e por projeto, múltiplos modelos e equipes de agentes. A [especificação funcional](harness-especificacao.md) detalha os fluxos e critérios de aceite. A seção 8 deste documento registra as etapas originais do aplicativo.
+
 Outros anexos (como PDFs e documentos e importação de arquivos de áudio externos), integrações nativas de voz em nuvem como Realtime, transcrição/síntese em nuvem, edição de imagens com máscaras/pincéis, animações e vídeo, sincronização, importação de histórico externo, múltiplas IAs respondendo à mesma mensagem, agentes com ferramentas gerais, gráficos de consumo e integrações adicionais. O primeiro produto deve resolver conexão simultânea, seleção confiável, quotas honestas, envio/geração/visualização de imagens, mensagens por microfone, respostas faladas locais, conversação contínua para brainstorm e histórico multimodal persistente.
 
 ## 11. Parâmetros a definir na implementação

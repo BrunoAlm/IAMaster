@@ -1,0 +1,365 @@
+.h-block,
+.h-editor,
+.h-routes[open] {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.h-block {
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.h-editor .h-block :is(select, textarea) {
+  border: 0;
+  padding: 6px 8px;
+  line-height: 1.55;
+  max-width: 100%;
+}
+.h-block select {
+  margin-right: auto;
+  font-size: 13px;
+  color: var(--muted);
+}
+.h-block textarea {
+  flex: 1;
+  min-width: 0;
+  font-weight: 400;
+  field-sizing: content;
+}
+.h-editor .kind-1 textarea {
+  font-weight: 650;
+  font-size: 21px;
+}
+.h-editor .kind-4 textarea {
+  font-family: Consolas, monospace;
+  background: var(--rail);
+}
+.h-reader p {
+  white-space: pre-wrap;
+  color: var(--ink);
+  font: 16px/1.7 var(--font);
+}
+.h-reader {
+  padding: 18px;
+  background: var(--surface);
+  border-radius: 14px;
+}
+.h-panel .h-block svg {
+  width: 15px;
+}
+.h-panel .h-action {
+  display: flex;
+  align-items: center;
+}
+.h-routes[open] {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.h-shade {
+  position: fixed;
+  inset: 0;
+  background: #10133166;
+  z-index: 110;
+  display: grid;
+  place-items: center;
+  padding: clamp(8px, 3vw, 42px);
+  backdrop-filter: blur(3px);
+}
+.h-panel {
+  width: min(1110px, 100%);
+  height: min(890px, 94vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  overflow: hidden;
+  color: var(--ink);
+  box-shadow: var(--elevation);
+  font-size: 14px;
+  min-width: 0;
+}
+.h-panel header,
+.h-row,
+.h-context,
+.h-title,
+.h-panel button,
+.h-panel .h-check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.h-panel header {
+  padding: 14px 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.h-panel header > b {
+  font-size: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.h-panel header > span,
+.h-panel small,
+.h-panel p,
+.h-panel summary,
+.h-context,
+.h-keep {
+  color: var(--muted);
+  line-height: 1.5;
+}
+.h-panel header > button {
+  margin-left: auto;
+}
+.h-panel svg,
+.h-context svg,
+.h-projects svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.h-body {
+  display: grid;
+  grid-template-columns: 195px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.h-panel nav {
+  overflow: auto;
+  background: var(--rail);
+  padding: 14px 10px;
+  border-right: 1px solid var(--line);
+}
+.h-panel nav button {
+  padding: 11px 14px;
+  width: 100%;
+  text-align: left;
+}
+.h-panel button,
+.h-action,
+.h-keep button,
+.h-source,
+.h-context {
+  border-radius: 9px;
+  padding: 8px 11px;
+  font-size: 13px;
+  color: var(--ink);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  line-height: 1.4;
+}
+.h-panel button:hover,
+.h-keep button:hover,
+.h-context:hover,
+.h-action,
+.h-source {
+  background: var(--hover);
+}
+.h-panel .chosen,
+.h-panel .h-info,
+.h-context {
+  background: var(--tint);
+  color: var(--accent);
+}
+.h-panel button.h-primary {
+  background: var(--brand);
+  color: white;
+  font-weight: 600;
+}
+.h-panel button.h-primary:hover {
+  background: var(--brand-hover);
+}
+.h-panel .h-danger,
+.h-panel .h-error {
+  color: var(--danger);
+}
+.h-panel button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.h-content {
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  min-width: 0;
+  padding: clamp(12px, 3vw, 32px);
+}
+.h-content > * {
+  flex-shrink: 0;
+}
+.h-content h2 {
+  margin: 0 auto 0 0;
+  font-size: 23px;
+  letter-spacing: -0.6px;
+}
+.h-row {
+  flex-wrap: wrap;
+}
+.h-row > input {
+  flex: 1;
+}
+.h-panel :is(textarea, input:not([type='checkbox']), select) {
+  font: inherit;
+  border: 1px solid var(--field-line);
+  color: var(--ink);
+  background: var(--surface);
+  padding: 10px 12px;
+  border-radius: 9px;
+  min-width: 0;
+  max-width: 100%;
+}
+.h-panel textarea {
+  line-height: 1.6;
+  resize: vertical;
+  width: 100%;
+  font-size: 15px;
+}
+.h-panel fieldset,
+.h-stack,
+.h-panel label:not(.h-check, .h-action) {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.h-panel fieldset {
+  padding: 0;
+  border: none;
+  margin: 0;
+  gap: 18px;
+}
+.h-panel .h-save {
+  position: sticky;
+  bottom: -2px;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--elevation);
+}
+.h-card,
+.h-info,
+.h-empty {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.h-card.inactive {
+  opacity: 0.68;
+}
+.h-empty {
+  padding: 46px 18px;
+  text-align: center;
+  color: var(--muted);
+}
+.h-empty svg {
+  width: 32px;
+  height: 32px;
+  color: var(--accent);
+}
+.h-card .h-title {
+  padding-left: 0;
+  font-size: 16px;
+  font-weight: 600;
+  text-align: left;
+}
+.h-panel .h-grid,
+.h-compare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 12px;
+}
+.h-grid img,
+.h-preview img {
+  width: 100%;
+  height: 158px;
+  object-fit: contain;
+  border-radius: 9px;
+  background: var(--rail);
+}
+.h-panel audio {
+  max-width: 100%;
+}
+.h-panel pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  max-height: 330px;
+  padding: 12px;
+  background: var(--rail);
+  font:
+    13px/1.6 Consolas,
+    monospace;
+}
+.h-panel summary,
+.h-keep summary,
+.h-tree summary {
+  cursor: pointer;
+}
+.h-projects {
+  display: flex;
+  align-items: center;
+}
+.h-tree summary {
+  display: flex;
+  align-items: center;
+}
+.h-tree summary span:first-child {
+  border: 4px solid transparent;
+  border-left-color: var(--muted);
+}
+.h-tree[open] summary span:first-child {
+  transform: rotate(90deg);
+}
+.h-tree > button {
+  padding-left: 36px;
+}
+.h-context span {
+  white-space: nowrap;
+  max-width: 128px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.h-keep {
+  font-size: 12px;
+  margin-top: 6px;
+}
+.h-keep button,
+.h-source {
+  color: var(--accent);
+}
+.h-panel .h-tools {
+  width: 100%;
+  min-width: 0;
+}
+@media (max-width: 740px) {
+  .h-body {
+    display: flex;
+    flex-direction: column;
+  }
+  .h-panel nav {
+    display: flex;
+    overflow-x: auto;
+    flex-shrink: 0;
+    padding: 6px;
+  }
+  .h-panel nav button {
+    width: auto;
+    white-space: nowrap;
+    flex: none;
+  }
+  .h-context span {
+    display: none;
+  }
+  .h-content {
+    flex: 1;
+  }
+}

@@ -13,12 +13,12 @@ impl Store {
         let version: i64 = db
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(db_error)?;
-        if version > 3 {
+        if version > 4 {
             return Err(
                 "Banco de uma versão mais nova. Preserve-o e atualize o aplicativo.".into(),
             );
         }
-        if version == 1 || version == 2 {
+        if (1..=3).contains(&version) {
             let backup = path.with_file_name(format!("iamaster-v{version}-{}.db.backup", id()));
             db.execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()]).map_err(|_| "Não foi possível criar o backup antes da migração de mídias.")?;
         }
@@ -31,7 +31,12 @@ impl Store {
           CREATE INDEX IF NOT EXISTS messages_chat ON messages(conversation_id);
           CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY, data TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS voice_sessions(id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, data TEXT NOT NULL);
-          PRAGMA user_version=3; COMMIT;").map_err(db_error)?;
+          CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS vectors(item TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+             model TEXT NOT NULL, part TEXT NOT NULL, digest TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY(item,model,part));
+          CREATE TABLE IF NOT EXISTS revisions(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+          CREATE INDEX IF NOT EXISTS revision_item ON revisions(json_extract(data,'$.id'));
+          PRAGMA user_version=4; COMMIT;").map_err(db_error)?;
         let store = Self { db };
         store.recover()?;
         Ok(store)
@@ -52,6 +57,7 @@ impl Store {
     }
     pub fn state(&self) -> Result<State, String> {
         Ok(State {
+            entries: self.all("entries")?, revisions: vec![],
             accounts: self.all("accounts")?,
             conversations: self.all("conversations")?,
             messages: self.all("messages")?,
@@ -60,6 +66,38 @@ impl Store {
             media: self.all("media")?, engines: vec![], jobs: vec![], preview_speech: None,
             voice_sessions: self.all("voice_sessions")?, diagnostics: None,
         })
+    }
+    pub fn revisions(&self) -> Result<Vec<Entry>,String> { self.all("revisions") }
+    pub fn tool_audit(&self,event:&Entry) -> Result<(),String> {
+        self.save("revisions",&id(),None,event)
+    }
+    pub fn project_history(&self, project:&str) -> Result<Vec<Entry>,String> {
+        let mut stmt=self.db.prepare("SELECT data FROM revisions WHERE json_extract(data,'$.project')=?1 ORDER BY rowid").map_err(db_error)?;
+        let rows=stmt.query_map([project],|r|r.get::<_,String>(0)).map_err(db_error)?;
+        rows.map(|row|serde_json::from_str(&row.map_err(db_error)?).map_err(|_|"Versão inválida no histórico.".into())).collect()
+    }
+    pub fn put_entry(&self, e:&Entry) -> Result<(),String> {
+        self.db.execute("DELETE FROM vectors WHERE item=?1",[&e.id]).map_err(db_error)?;
+        self.save("entries",&e.id,None,e)?;
+        if e.kind!="task" { self.save("revisions",&id(),None,e)?; }
+        Ok(())
+    }
+    pub fn forget(&self, key:&str) -> Result<(),String> {
+        self.db.execute("DELETE FROM revisions WHERE json_extract(data,'$.id')=?1 OR json_extract(data,'$.project')=?1 OR (json_extract(data,'$.kind')='tool' AND json_extract(data,'$.origin')=?1)",[key]).map_err(db_error)?;
+        self.db.execute("DELETE FROM entries WHERE id=?1",[key]).map_err(db_error)?;
+        Ok(())
+    }
+    pub fn vector(&self,item:&str,model:&str,part:&str)->Option<(String,Vec<f64>)>{
+        self.db.query_row("SELECT digest,data FROM vectors WHERE item=? AND model=? AND part=?",params![item,model,part],|r|{
+            let bytes:Vec<u8>=r.get(1)?;
+            Ok((r.get(0)?,bytes.chunks_exact(8).map(|v|f64::from_le_bytes(v.try_into().unwrap())).collect()))
+        }).ok()
+    }
+    pub fn save_vector(&self,item:&str,revision:u64,model:&str,part:&str,digest:&str,v:&[f64])->Result<(),String>{
+        let bytes:Vec<u8>=v.iter().flat_map(|x|x.to_le_bytes()).collect();
+        self.db.execute("INSERT OR REPLACE INTO vectors(item,model,part,digest,data) SELECT id,?3,?4,?5,?6 FROM entries WHERE id=?1 AND json_extract(data,'$.revision')=?2",
+            params![item,i64::try_from(revision).map_err(|_|"Revisão inválida.")?,model,part,digest,bytes]).map_err(db_error)?;
+        Ok(())
     }
     pub fn account(&self, id: &str) -> Result<Account, String> {
         self.state()?

@@ -81,7 +81,31 @@ pub struct Binding {
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct FallbackTarget {
+    pub account_id: String,
+    pub model: String,
+    pub identity: Option<String>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Relay {
+    // In-memory evidence for this turn only. Never accept it from a client.
+    #[serde(skip)]
+    pub spent: std::collections::HashMap<String, Vec<Quota>>,
+    #[serde(default)]
+    pub transcripts: bool,
+    #[serde(default)]
+    pub images: bool,
+    pub margin: u8,
+    pub targets: Vec<FallbackTarget>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Conversation {
+    #[serde(default)]
+    pub workspace: Workspace,
+    #[serde(default)]
+    pub relay: Option<Relay>,
     pub id: String,
     pub title: String,
     pub draft: String,
@@ -104,6 +128,8 @@ impl Conversation {
         Self {
             id: id(),
             title: "Nova conversa".into(),
+            workspace: Workspace::default(),
+            relay: None,
             draft: String::new(),
             provider: Provider::Codex,
             model: String::new(),
@@ -134,6 +160,14 @@ pub struct Message {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
+    #[serde(default)]
+    pub context: ContextLog,
+    #[serde(default)]
+    pub preparing_handoff: bool,
+    #[serde(default)]
+    pub checkpoint: Option<String>,
+    #[serde(default)]
+    pub handoffs: Vec<String>,
     pub id: String,
     pub conversation_id: String,
     pub account_id: Option<String>,
@@ -165,6 +199,10 @@ pub struct LoginAttempt {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct State {
+    #[serde(default)]
+    pub entries: Vec<Entry>,
+    #[serde(default)]
+    pub revisions: Vec<Entry>,
     pub accounts: Vec<Account>,
     pub conversations: Vec<Conversation>,
     pub messages: Vec<Message>,
@@ -267,6 +305,20 @@ pub struct MediaJob {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]
 pub enum Command {
+    #[serde(skip)]
+    ToolAudit { event: Entry },
+    #[serde(rename = "harness.history")]
+    History { project: String },
+    #[serde(rename = "harness.save")]
+    SaveEntry { entry: Entry },
+    #[serde(rename = "harness.undoLearning")]
+    UndoLearning { project: String, ids: Vec<String> },
+    #[serde(rename = "harness.forget")]
+    Forget { id: String, revision: u64 },
+    #[serde(rename = "harness.chat")]
+    Workspace { id: String, workspace: Workspace },
+    #[serde(rename = "conversation.relay")]
+    Relay { id: String, relay: Option<Relay> },
     #[serde(rename = "state")]
     State,
     #[serde(rename = "account.create")]
@@ -384,6 +436,28 @@ pub fn text(value: &str, max: usize, empty: bool) -> Result<(), String> {
         Ok(())
     }
 }
+#[derive(Clone, Default, Debug, Deserialize, Serialize)]
+#[serde(default,rename_all="camelCase",deny_unknown_fields)]
+pub struct Workspace {
+    pub project: String, pub agent: String, pub pins: Vec<String>, pub bypass: bool,
+    pub task: String, pub step: String, pub local_only: bool, pub fixed: bool,
+}
+#[derive(Clone, Default, Debug, Deserialize, Serialize)]
+#[serde(default,rename_all="camelCase")]
+pub struct ContextLog {
+    pub versions: std::collections::HashMap<String,u64>,
+    pub sources: Vec<String>, pub skipped: Vec<String>, pub local_only: bool, pub semantic: bool,
+}
+#[derive(Clone, Default, Debug, Deserialize, Serialize)]
+#[serde(default,rename_all="camelCase",deny_unknown_fields)]
+pub struct Entry {
+    pub id: String, pub kind: String, pub project: String, pub parent: String,
+    pub title: String, pub body: String, pub tags: String, pub media: String, pub base: String,
+    pub origin: String, pub author: String, pub revision: u64, pub updated: i64,
+    pub disabled: bool, pub pinned: bool, pub local_only: bool, pub expires: i64,
+    pub extra: Value,
+}
+
 pub fn valid_id(value: &str) -> Result<(), String> {
     uuid::Uuid::parse_str(value)
         .map(|_| ())

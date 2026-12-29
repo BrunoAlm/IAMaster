@@ -48,6 +48,11 @@ impl MediaStore {
                 asset.mime = "audio/wav".into(); asset.extension = "wav".into(); asset.duration_ms = Some(duration);
                 None
             }
+            "file" if origin=="library" && !bytes.is_empty() && bytes.len()<=MAX_AUDIO_BYTES => {
+                asset.extension="bin".into();
+                asset.mime="application/octet-stream".into();
+                None
+            }
             _ => return Err("Tipo de mídia inválido.".into()),
         };
         let path = self.path(&asset)?;
@@ -59,7 +64,7 @@ impl MediaStore {
     }
     pub fn path(&self, asset: &MediaAsset) -> Result<PathBuf, String> {
         valid_id(&asset.id)?;
-        if !["png", "jpg", "webp", "wav"].contains(&asset.extension.as_str()) { return Err("Referência de mídia inválida.".into()); }
+        if !["png", "jpg", "webp", "wav", "bin"].contains(&asset.extension.as_str()) { return Err("Referência de mídia inválida.".into()); }
         Ok(self.root.join(format!("{}.{}", asset.id, asset.extension)))
     }
     pub fn read(&self, asset: &MediaAsset, thumbnail: bool) -> Result<Vec<u8>, String> {
@@ -78,6 +83,12 @@ impl MediaStore {
         Ok(())
     }
     pub fn save_dialog(&self, asset: &MediaAsset) -> Result<(), String> {
+        if asset.kind=="file" {
+            if let Some(path)=rfd::FileDialog::new().set_file_name(&asset.name).save_file(){
+                fs::write(path,self.read(asset,false)?).map_err(|_|"Não foi possível exportar o arquivo.")?;
+            }
+            return Ok(())
+        }
         let path = rfd::FileDialog::new().set_file_name(format!("{}.{}", asset.id, asset.extension)).add_filter("Mídia", &[&asset.extension]).save_file();
         if let Some(path) = path { fs::write(path, self.read(asset, false)?).map_err(|_| "Não foi possível salvar a mídia.")?; }
         Ok(())

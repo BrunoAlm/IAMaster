@@ -34,7 +34,59 @@ export interface Binding {
   model: string;
   sessionId: string;
 }
+export interface Relay {
+  transcripts?: boolean;
+  images?: boolean;
+  margin: number;
+  targets: { accountId: string; identity: string | null; model: string }[];
+}
+export interface Workspace {
+  fixed?: boolean;
+  project?: string;
+  agent?: string;
+  pins?: string[];
+  bypass?: boolean;
+  localOnly?: boolean;
+  task?: string;
+  step?: string;
+}
+export type EntryKind =
+  | 'project'
+  | 'folder'
+  | 'asset'
+  | 'page'
+  | 'instruction'
+  | 'agent'
+  | 'memory'
+  | 'skill'
+  | 'team'
+  | 'tool'
+  | 'settings'
+  | 'proposal'
+  | 'task';
+export interface Entry {
+  id: string;
+  kind: EntryKind;
+  project: string;
+  parent: string;
+  title: string;
+  body: string;
+  tags: string;
+  media: string;
+  base: string;
+  origin: string;
+  author: string;
+  revision: number;
+  updated: number;
+  disabled: boolean;
+  pinned: boolean;
+  localOnly: boolean;
+  expires: number;
+  extra: Record<string, any> | null;
+}
 export interface Conversation {
+  workspace?: Workspace;
+  relay?: Relay | null;
   id: string;
   title: string;
   draft: string;
@@ -59,6 +111,16 @@ export interface Message {
   speech?: SpeechOutput | null;
 }
 export interface Run {
+  context?: {
+    sources: string[];
+    versions: Record<string, number>;
+    skipped: string[];
+    localOnly: boolean;
+    semantic: boolean;
+  };
+  handoffs?: string[];
+  preparingHandoff?: boolean;
+  checkpoint?: string | null;
   id: string;
   conversationId: string;
   accountId: string | null;
@@ -71,6 +133,8 @@ export interface Run {
   imageStatus?: 'waiting' | 'generating' | 'received' | 'failed' | null;
 }
 export interface State {
+  entries?: Entry[];
+  revisions?: Entry[];
   accounts: Account[];
   conversations: Conversation[];
   messages: Message[];
@@ -84,37 +148,101 @@ export interface State {
   diagnostics?: Diagnostics | null;
 }
 export interface VoiceTiming {
-  speechEndAt: number | null; receivedAt: number | null; transcribedAt: number | null; sentAt: number | null;
-  firstChunkAt: number | null; firstAudioAt: number | null; interruptRequestedAt: number | null; audioStoppedAt: number | null;
+  speechEndAt: number | null;
+  receivedAt: number | null;
+  transcribedAt: number | null;
+  sentAt: number | null;
+  firstChunkAt: number | null;
+  firstAudioAt: number | null;
+  interruptRequestedAt: number | null;
+  audioStoppedAt: number | null;
 }
-export interface VoiceChunk { index: number; text: string; mediaId: string | null; status: 'queued' | 'ready' | 'played' | 'skipped' | 'failed' }
+export interface VoiceChunk {
+  index: number;
+  text: string;
+  mediaId: string | null;
+  status: 'queued' | 'ready' | 'played' | 'skipped' | 'failed';
+}
 export interface VoiceTurn {
-  id: string; mediaId: string; transcript: string | null; runId: string | null;
-  status: 'transcribing' | 'held' | 'sent' | 'responding' | 'completed' | 'interrupted' | 'failed' | 'review';
-  error: string | null; chunks: VoiceChunk[]; silenced?: boolean; timing: VoiceTiming;
+  id: string;
+  mediaId: string;
+  transcript: string | null;
+  runId: string | null;
+  status:
+    | 'transcribing'
+    | 'held'
+    | 'sent'
+    | 'responding'
+    | 'completed'
+    | 'interrupted'
+    | 'failed'
+    | 'review';
+  error: string | null;
+  chunks: VoiceChunk[];
+  silenced?: boolean;
+  timing: VoiceTiming;
 }
 export interface VoiceSession {
-  id: string; conversationId: string; status: 'active' | 'paused' | 'ended';
-  pauseReason: string | null; endReason: string | null; startedAt: number; endedAt: number | null; turns: VoiceTurn[];
+  id: string;
+  conversationId: string;
+  status: 'active' | 'paused' | 'ended';
+  pauseReason: string | null;
+  endReason: string | null;
+  startedAt: number;
+  endedAt: number | null;
+  turns: VoiceTurn[];
 }
 export interface Diagnostics {
-  checkedAt: number; webview: string | null; codex: string | null; claude: string | null;
-  stt: boolean; tts: boolean; os: string; appVersion: string;
+  checkedAt: number;
+  webview: string | null;
+  codex: string | null;
+  claude: string | null;
+  stt: boolean;
+  tts: boolean;
+  os: string;
+  appVersion: string;
 }
-export type VoiceStopReason = 'user' | 'chat-change' | 'window-closed' | 'suspended' | 'locked' | 'device-lost' | 'error';
+export type VoiceStopReason =
+  'user' | 'chat-change' | 'window-closed' | 'suspended' | 'locked' | 'device-lost' | 'error';
 export interface MediaAsset {
-  id: string; kind: 'image' | 'audio'; mime: string; extension: string; name: string;
-  bytes: number; sha256: string; width: number | null; height: number | null; durationMs: number | null;
-  origin: string; transcript: string | null; transcriptionError: string | null; createdAt: number;
+  id: string;
+  kind: 'image' | 'audio' | 'file';
+  mime: string;
+  extension: string;
+  name: string;
+  bytes: number;
+  sha256: string;
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+  origin: string;
+  transcript: string | null;
+  transcriptionError: string | null;
+  createdAt: number;
 }
 export interface SpeechOutput {
-  mediaId: string; voice: string; speed: number; textHash: string; engine: string; omittedCode: boolean;
+  mediaId: string;
+  voice: string;
+  speed: number;
+  textHash: string;
+  engine: string;
+  omittedCode: boolean;
 }
-export interface EngineStatus { id: string; name: string; installed: boolean; downloadBytes: number }
+export interface EngineStatus {
+  id: string;
+  name: string;
+  installed: boolean;
+  downloadBytes: number;
+}
 export interface MediaJob {
-  id: string; kind: string; targetId: string; conversationId: string | null;
+  id: string;
+  kind: string;
+  targetId: string;
+  conversationId: string | null;
   status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
-  completedBytes: number; totalBytes: number | null; error: string | null;
+  completedBytes: number;
+  totalBytes: number | null;
+  error: string | null;
 }
 export interface LoginAttempt {
   accountId: string;
@@ -146,6 +274,11 @@ export interface SendRequest {
   generateImage?: boolean;
 }
 export type Command =
+  | { type: 'harness.save'; entry: Entry }
+  | { type: 'harness.history'; project: string }
+  | { type: 'harness.undoLearning'; project: string; ids: string[] }
+  | { type: 'harness.forget'; id: string; revision: number }
+  | { type: 'harness.chat'; id: string; workspace: Workspace }
   | { type: 'state' }
   | { type: 'account.create'; input: NewAccount }
   | {
@@ -164,6 +297,7 @@ export type Command =
   | { type: 'conversation.rename'; id: string; title: string }
   | { type: 'conversation.delete'; id: string }
   | { type: 'conversation.select'; id: string; selection: Selection }
+  | { type: 'conversation.relay'; id: string; relay: Relay | null }
   | { type: 'send'; input: SendRequest }
   | { type: 'cancel'; id: string }
   | { type: 'conversation.brainstorm'; id: string; enabled: boolean }
@@ -175,7 +309,16 @@ export type Command =
   | { type: 'diagnostics' };
 export type MediaCommand =
   | { type: 'media.attach' | 'media.detach'; id: string; mediaId: string }
-  | { type: 'media.save' | 'media.copy' | 'media.cancel' | 'engine.install' | 'engine.remove' | 'conversation.export'; id: string }
+  | {
+      type:
+        | 'media.save'
+        | 'media.copy'
+        | 'media.cancel'
+        | 'engine.install'
+        | 'engine.remove'
+        | 'conversation.export';
+      id: string;
+    }
   | { type: 'media.transcribe'; id: string; conversationId: string }
   | { type: 'speech.start'; id: string; speed: number; voice: string }
   | { type: 'speech.preview'; speed: number; voice: string }
