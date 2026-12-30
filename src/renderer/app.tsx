@@ -114,6 +114,35 @@ function RichText({ text }: { text: string }) {
     </div>
   );
 }
+/** Envio direto ao Ollama, decidido pelo usuário. */
+function LocalSend({
+  models,
+  disabled,
+  send,
+}: {
+  models: string[];
+  disabled: boolean;
+  send: (model: string) => void;
+}) {
+  if (!models.length) return null;
+  return (
+    <select
+      className="local-send"
+      aria-label="Enviar ao modelo local"
+      title="Envia só este texto a um modelo do Ollama. A resposta entra na conversa e o modelo principal a recebe na próxima mensagem."
+      value=""
+      disabled={disabled}
+      onChange={(e) => send(e.target.value)}
+    >
+      <option value="" disabled>
+        Modelo local
+      </option>
+      {models.map((m) => (
+        <option key={m}>{m}</option>
+      ))}
+    </select>
+  );
+}
 function App() {
   const [localOpen, setLocalOpen] = useState(false);
   async function useLocal(model: string) {
@@ -139,6 +168,9 @@ function App() {
     [full],
   );
   const comfy = full.accounts.find((a) => a.provider === 'comfyui');
+  const localModelIds = full.accounts
+    .filter((a) => a.provider === 'ollama' && a.connected)
+    .flatMap((a) => a.models.map((m) => m.id));
   const [selected, setSelected] = useState<string | null>(null);
   const [panel, openPanel] = useState<HarnessLocation | null>(null);
   const openChat = (id: string) => {
@@ -349,6 +381,22 @@ function App() {
       const confirmed = await command({ type: 'send', input: { ...input, confirmTransfer: true } });
       if (confirmed.ok) setDrafts((old) => ({ ...old, [chat.id]: '' }));
     } else setNotice(r.error);
+    setWorking(false);
+  }
+  async function sendLocal(text: string, localModel: string) {
+    if (currentRun || working || capturing || voiceActive || !text.trim()) return;
+    setWorking(true);
+    setNotice('');
+    let id = chat?.id;
+    if (!id) {
+      const created = await command({ type: 'conversation.create' });
+      if (created.ok) id = created.createdId;
+    }
+    if (id) {
+      const r = await command({ type: 'send', input: { conversationId: id, text, localModel } });
+      if (r.ok && text === draft) setDrafts((old) => ({ ...old, [chat?.id ?? 'unsaved']: '' }));
+      setSelected(id);
+    }
     setWorking(false);
   }
   async function generateLocal() {
@@ -651,6 +699,19 @@ function App() {
                   Troca automática{resolvedRelay(chat, state) ? ' · ativa' : ''}
                 </button>
                 <button
+                  title="Permite que o modelo principal delegue partes a um modelo do Ollama"
+                  onClick={() =>
+                    void command({
+                      type: 'conversation.localHelp',
+                      id: chat.id,
+                      enabled: chat.localHelp === false,
+                    })
+                  }
+                >
+                  <Settings2 />
+                  Ajuda do modelo local{chat.localHelp === false ? '' : ' · ativa'}
+                </button>
+                <button
                   disabled={!!currentRun || voiceActive}
                   onClick={() =>
                     openPanel(
@@ -834,6 +895,33 @@ function App() {
                             <span>Interrompida ao fechar o aplicativo</span>
                           )}
                           {run?.error && <span className="run-error">{run.error}</span>}
+                          {run &&
+                            !run.localImage &&
+                            !['queued', 'running'].includes(run.status) && (
+                              <LocalSend
+                                models={localModelIds}
+                                disabled={!!currentRun || working || capturing || voiceActive}
+                                send={(model) => {
+                                  const original = state.messages.find(
+                                    (msg) => msg.runId === run.id && msg.role === 'user',
+                                  );
+                                  if (original) void sendLocal(original.text, model);
+                                }}
+                              />
+                            )}
+                          {run?.localHelper && run.status === 'completed' && chat?.model && (
+                            <button
+                              disabled={!!currentRun}
+                              onClick={() => {
+                                editDraft(
+                                  'Continue a tarefa usando a resposta do modelo local acima. Confira antes de usar.',
+                                );
+                                input.current?.focus();
+                              }}
+                            >
+                              Continuar com {chat.model}
+                            </button>
+                          )}
                           {run && ['failed', 'cancelled', 'interrupted'].includes(run.status) && (
                             <button
                               disabled={!!currentRun}
@@ -988,6 +1076,11 @@ function App() {
                   >
                     <Brush />
                   </button>
+                  <LocalSend
+                    models={localModelIds}
+                    disabled={!draft.trim() || working || capturing || voiceActive}
+                    send={(model) => void sendLocal(draft, model)}
+                  />
                   {chat?.provider === 'codex' && (
                     <button
                       className="outline-button"

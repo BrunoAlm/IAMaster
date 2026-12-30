@@ -772,3 +772,16 @@ kbd {
   height: 100dvh;
   color: var(--muted);
 }
+.local-send {
+  max-width: 150px;
+  min-height: var(--compact);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 0 var(--s2);
+  background: var(--surface);
+  font-size: var(--label);
+  color: var(--ink);
+}
+.local-send:disabled {
+  opacity: 0.55;
+}
