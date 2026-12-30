@@ -204,7 +204,7 @@ impl Client {
                 .ok_or("Cliente não informou a sessão.")?
                 .to_string();
             turn.emit(Update::Session(thread.clone())).await?;
-            let input: Vec<_> = turn.parts.iter().map(|p| match p { TurnPart::Text(text) => json!({"type":"text","text":text,"text_elements":[]}), TurnPart::Image { path, .. } => json!({"type":"localImage","path":path}) }).collect();
+            let input: Vec<_> = turn.parts.iter().map(|p| match p { TurnPart::Text(text) | TurnPart::Context(text) => json!({"type":"text","text":text,"text_elements":[]}), TurnPart::Image { path, .. } => json!({"type":"localImage","path":path}) }).collect();
             let start = rpc.call("turn/start", json!({"threadId":thread,"model":turn.model,"input":input})).await?;
             let turn_id = start["turn"]["id"]
                 .as_str()
