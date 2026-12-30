@@ -1858,7 +1858,7 @@ mod tests {
             conversation_id: c.id.clone(),
             text: "Mensagem fictícia".into(),
             confirm_transfer: confirm,
-            generate_image: false, local_image: false, local_helper: false,
+            generate_image: false, local_image: false, local_model: None,
         })
     }
     #[test]
@@ -2148,7 +2148,7 @@ mod tests {
             conversation_id: c.id,
             text: "Instalação guiada de mistral:7b via Ollama no IAMaster".into(),
             confirm_transfer: false,
-            generate_image: false, local_image: false, local_helper: false,
+            generate_image: false, local_image: false, local_model: None,
         }).unwrap();
         core.drain().unwrap();
         let run = core.active.keys().next().unwrap().clone();
