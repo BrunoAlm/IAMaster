@@ -237,26 +237,28 @@ async fn round(turn: &Turn, messages: &[Value], use_tools: bool) -> Result<(Stri
     Ok(result)
 }
 
+/// O contexto do PC vai como mensagem de sistema: colado no pedido, modelos pequenos respondiam a ele.
+/// Sem ferramentas ele seria falso e atrasaria a resposta, então vão só o histórico e o pedido.
+fn conversation(turn: &Turn, use_tools: bool) -> Result<Vec<Value>, String> {
+    let mut messages = Vec::new();
+    let mut prompt = Vec::new();
+    for part in &turn.parts {
+        match part {
+            TurnPart::Text(s) => prompt.push(s.as_str()),
+            TurnPart::Context(s) => if use_tools { messages.push(json!({"role":"system","content":s})) },
+            TurnPart::Image { .. } => return Err("O chat local aceita apenas texto.".into()),
+        }
+    }
+    messages.extend(turn.local_history.iter().map(|m| json!({"role":m.role,"content":m.text})));
+    messages.push(json!({"role":"user","content":prompt.join("\n\n")}));
+    Ok(messages)
+}
 pub async fn chat(turn: Turn) -> Result<(), String> {
     let run = async {
         if !refresh().await?.models.iter().any(|m| m.id == turn.model) {
             return Err("Modelo local indisponível. Atualize a conexão.".into());
         }
-        let prompt = turn
-            .parts
-            .iter()
-            .map(|p| match p {
-                TurnPart::Text(s) => Ok(s.as_str()),
-                _ => Err("O chat local aceita apenas texto."),
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .join("\n\n");
-        let mut messages: Vec<Value> = turn
-            .local_history
-            .iter()
-            .map(|m| json!({"role":m.role,"content":m.text}))
-            .collect();
-        messages.push(json!({"role":"user","content":prompt}));
+        let mut messages = conversation(&turn, true)?;
         turn.emit(Update::Session(String::new())).await?;
         let mut use_tools = true;
         let mut answered = false;
@@ -264,7 +266,7 @@ pub async fn chat(turn: Turn) -> Result<(), String> {
             let (content, calls) = match round(&turn, &messages, use_tools).await {
                 Err(error) if use_tools && no_tool_support(&error) => {
                     use_tools = false;
-                    turn.emit(Update::Text("_Este modelo local não usa ferramentas; respondo apenas em texto._\n\n".into())).await?;
+                    messages = conversation(&turn, false)?;
                     continue;
                 }
                 other => other?,
@@ -300,6 +302,24 @@ mod tests {
     fn detects_models_without_tools() {
         assert!(no_tool_support("Ollama: registry.ollama.ai/library/gemma3:4b does not support tools"));
         assert!(!no_tool_support("Ollama: model not found"));
+    }
+    #[test]
+    fn only_models_with_tools_receive_the_pc_context() {
+        let (updates, _rx) = mpsc::channel(1);
+        let history = |role: &str, text: &str| Message {
+            id: "m".into(), conversation_id: "c".into(), role: role.into(), text: text.into(), created_at: 0,
+            run_id: None, media_ids: vec![], speech: None,
+        };
+        let turn = Turn {
+            model: "x".into(), generate_image: false, image: None, web: false, binding: None, updates, cancel: Default::default(),
+            parts: vec![TurnPart::Context("PC".into()), TurnPart::Text("Pedido".into())],
+            local_history: vec![history("user", "Antes"), history("assistant", "Resposta")],
+        };
+        let plain = conversation(&turn, false).unwrap();
+        assert_eq!(plain, vec![json!({"role":"user","content":"Antes"}), json!({"role":"assistant","content":"Resposta"}), json!({"role":"user","content":"Pedido"})]);
+        let full = conversation(&turn, true).unwrap();
+        assert_eq!(full[0], json!({"role":"system","content":"PC"}));
+        assert_eq!(full[1..], plain[..]);
     }
     #[test]
     fn skip_remote() {

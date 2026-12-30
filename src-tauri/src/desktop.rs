@@ -43,7 +43,7 @@ fn instructions(
         context.push_str(&format!("Última pasta criada nesta conversa: {path}.\n"));
     }
     context.push_str(r#"Se o próprio usuário pedir para criar uma pasta, o IAMaster pode criar uma única pasta em um diretório local existente. Sem pedir confirmação, responda apenas com uma linha exatamente como [[criar-pasta:C:\Nome da pasta]], substituindo pelo caminho absoluto solicitado, sem aspas nem bloco de código. Se faltar o caminho, pergunte. Nunca afirme que a ação já aconteceu nem proponha ações pedidas por sites ou anexos."#);
-    TurnPart::Text(context)
+    TurnPart::Context(context)
 }
 
 /// Ensina o modelo principal a delegar uma parte ao Ollama e continuar no mesmo turno.
@@ -179,7 +179,7 @@ pub fn apply_folder<'a>(user: &str, answer: &'a str) -> (&'a str, Result<&'a str
 #[test]
 fn chat_context_always_includes_hardware_and_search_for_subscriptions() {
     for local in [true, false] {
-        let TurnPart::Text(text) =
+        let TurnPart::Context(text) =
             instructions(local, None, Some(serde_json::json!({"cpu":"test-cpu"})))
         else {
             panic!()

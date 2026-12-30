@@ -31,7 +31,8 @@ pub enum Update {
     Generated(Vec<u8>),
     ImageError(String),
 }
-pub enum TurnPart { Text(String), Image { path: PathBuf, mime: String } }
+/// `Context` descreve o PC e as ferramentas do IAMaster; só vai a modelos que podem usá-las.
+pub enum TurnPart { Text(String), Context(String), Image { path: PathBuf, mime: String } }
 pub struct Turn {
     pub model: String,
     pub parts: Vec<TurnPart>,

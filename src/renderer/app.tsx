@@ -837,7 +837,9 @@ function App() {
                             : run?.status === 'running'
                               ? run.localImage
                                 ? 'Gerando imagem neste PC…'
-                                : 'Pensando…'
+                                : a?.provider === 'ollama' && !run.reportedModel
+                                  ? 'Carregando o modelo local. A primeira resposta pode demorar alguns minutos.'
+                                  : 'Pensando…'
                               : 'Sem resposta textual.'}
                         </span>
                       )}
