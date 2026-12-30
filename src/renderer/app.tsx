@@ -18,6 +18,7 @@ import './theme.css';
 import './style.css';
 import { applyTheme } from './theme';
 import { DialogHeader, ThemeSetting, Status } from './Controls';
+import { ModelFolder } from './ModelFolder';
 import { desktop, mediaCommand } from './desktop';
 import {
   importImages,
@@ -1213,6 +1214,7 @@ function App() {
                 {settings === 'Geral' ? (
                   <>
                     <ThemeSetting />
+                    <ModelFolder />
                     <p>Conversas e rascunhos ficam salvos neste dispositivo.</p>
                   </>
                 ) : settings === 'Áudio e voz' ? (

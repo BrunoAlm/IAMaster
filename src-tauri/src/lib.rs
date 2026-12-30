@@ -61,6 +61,50 @@ async fn read_hardware()->Result<serde_json::Value,String>{
     serde_json::from_slice(&output.stdout).map_err(|_| "Falha na leitura do hardware.".into())
 }
 
+/// `path` vazio só consulta; "default" volta à pasta padrão. `active` é a pasta que o Ollama informa usar.
+#[tauri::command]
+async fn ollama_folder(window: tauri::WebviewWindow, path: String, copy: bool) -> Result<serde_json::Value, String> {
+    if window.label() != "main" { return Err("Janela não autorizada.".into()); }
+    let active = providers::ollama::folder().await;
+    let mut info = folder_script(include_str!("ollama_folder.ps1"), &path, active.as_deref(), copy).await?;
+    info["active"] = active.into();
+    Ok(info)
+}
+
+async fn folder_script(script: &str, path: &str, from: Option<&str>, copy: bool) -> Result<serde_json::Value, String> {
+    let root = std::env::var_os("SystemRoot").ok_or("Windows indisponível.")?;
+    let shell = std::path::PathBuf::from(root).join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let mut command = tokio::process::Command::new(shell);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000);
+    command.kill_on_drop(true).args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("IAM_PATH", path).env("IAM_FROM", from.unwrap_or_default()).env("IAM_COPY", if copy { "1" } else { "0" });
+    let output = command.output().await.map_err(|_| "PowerShell indisponível.")?;
+    let info: serde_json::Value = serde_json::from_slice(&output.stdout).map_err(|_| "Não foi possível ler a pasta dos modelos.")?;
+    match info["error"].as_str() { Some(error) => Err(error.into()), None => Ok(info) }
+}
+
+#[cfg(all(test, windows))]
+#[tokio::test]
+async fn model_folder_copies_without_touching_the_original() {
+    // Escopo do processo: o teste não altera a variável do usuário.
+    let script = include_str!("ollama_folder.ps1").replace("'User'", "'Process'");
+    let root = tempfile::tempdir().unwrap();
+    let (from, to) = (root.path().join("atual"), root.path().join("nova pasta ção"));
+    std::fs::create_dir_all(from.join("blobs")).unwrap();
+    std::fs::write(from.join("blobs/sha256-a"), "modelo").unwrap();
+    std::fs::write(from.join("blobs/sha256-b-partial"), "x").unwrap();
+    let (source, target) = (from.to_str().unwrap(), to.to_str().unwrap());
+    let info = folder_script(&script, target, Some(source), true).await.unwrap();
+    assert_eq!(info["configured"].as_str().unwrap(), target);
+    assert_eq!(std::fs::read(to.join("blobs/sha256-a")).unwrap(), b"modelo");
+    assert!(!to.join("blobs/sha256-b-partial").exists());
+    assert!(from.join("blobs/sha256-a").exists());
+    let inside = from.join("dentro");
+    assert!(folder_script(&script, inside.to_str().unwrap(), Some(source), true).await.is_err());
+    assert!(folder_script(&script, r"\\servidor\pasta", Some(source), false).await.is_err());
+}
+
 #[tauri::command]
 async fn ollama_download(window: tauri::WebviewWindow) -> Result<(), String> {
     if window.label() != "main" { return Err("Janela não autorizada.".into()); }
@@ -113,7 +157,7 @@ async fn iamaster_media_read(window: tauri::WebviewWindow, core: tauri::State<'_
 #[tauri::command]
 async fn harness_pick_folder(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
     if window.label() != "main" { return Err("Janela não autorizada.".into()); }
-    tokio::task::spawn_blocking(|| rfd::FileDialog::new().set_title("Escolher pasta de referência do projeto").pick_folder().map(|p|p.to_string_lossy().into_owned()))
+    tokio::task::spawn_blocking(|| rfd::FileDialog::new().set_title("Escolher pasta").pick_folder().map(|p|p.to_string_lossy().into_owned()))
         .await.map_err(|_| "Não foi possível abrir o seletor de pastas.".to_string())
 }
 
@@ -152,7 +196,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![startup_update, harness_pick_folder, harness_tools::harness_tool, catalog::community_models, catalog::open_model_page, catalog::ollama_catalog, catalog::ollama_size, pc_hardware, ollama_install, ollama_download, comfyui_download, iamaster_command, iamaster_media_import, iamaster_media_read])
+        .invoke_handler(tauri::generate_handler![startup_update, harness_pick_folder, harness_tools::harness_tool, catalog::community_models, catalog::open_model_page, catalog::ollama_catalog, catalog::ollama_size, pc_hardware, ollama_install, ollama_folder, ollama_download, comfyui_download, iamaster_command, iamaster_media_import, iamaster_media_read])
         .build(tauri::generate_context!())
         .expect("Não foi possível iniciar IAMaster")
         .run(|handle, event| {
