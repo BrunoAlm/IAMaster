@@ -96,7 +96,8 @@ async fn model_folder_copies_without_touching_the_original() {
     std::fs::write(from.join("blobs/sha256-b-partial"), "x").unwrap();
     let (source, target) = (from.to_str().unwrap(), to.to_str().unwrap());
     let info = folder_script(&script, target, Some(source), true).await.unwrap();
-    assert_eq!(info["configured"].as_str().unwrap(), target);
+    let configured = std::path::Path::new(info["configured"].as_str().unwrap());
+    assert_eq!(configured.canonicalize().unwrap(), to.canonicalize().unwrap());
     assert_eq!(std::fs::read(to.join("blobs/sha256-a")).unwrap(), b"modelo");
     assert!(!to.join("blobs/sha256-b-partial").exists());
     assert!(from.join("blobs/sha256-a").exists());
