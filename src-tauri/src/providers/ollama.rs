@@ -192,6 +192,23 @@ fn allowed(id: &str) -> bool {
     .expect("catálogo local");
     catalog.iter().any(|v| v["id"] == id)
 }
+/// Pasta que o Ollama usa agora, lida do caminho de um modelo. Sem modelo ou fechado, não há como saber.
+pub async fn folder() -> Option<String> {
+    let model = refresh().await.ok()?.models.into_iter().next()?.id;
+    let reply = client(10).ok()?.post(format!("{BASE}/show")).body(json!({"model":model}).to_string()).send().await.ok()?;
+    let data: Value = serde_json::from_slice(&reply.bytes().await.ok()?).ok()?;
+    models_dir(data["modelfile"].as_str()?)
+}
+fn models_dir(modelfile: &str) -> Option<String> {
+    modelfile.lines().filter_map(|l| l.strip_prefix("FROM "))
+        .find_map(|p| p.trim().trim_matches('"').rsplit_once("\\blobs\\").map(|(dir, _)| dir.to_owned()))
+}
+#[test]
+fn reads_the_folder_in_use() {
+    assert_eq!(models_dir("# FROM qwen\n\nFROM D:\\Meus modelos\\blobs\\sha256-1\nTEMPLATE x").as_deref(), Some("D:\\Meus modelos"));
+    assert_eq!(models_dir("FROM qwen"), None);
+}
+
 pub async fn pull(model: &str, progress: impl Fn(String)) -> Result<(), String> {
     if !allowed(model) {
         crate::catalog::ollama_size(model.to_owned()).await?;
