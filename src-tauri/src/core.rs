@@ -555,6 +555,7 @@ impl Core {
                     tokio::task::spawn_blocking(move || media.import(&bytes, "audio", "Teste de voz.wav", "speech")).await.map_err(|_| "Não foi possível preservar o teste de voz.")?.map(JobOutput::Preview)
                 }.await; let _ = tx.send(Event::JobFinished(job, result)).await; });
             }
+            Command::LocalHelp { id, enabled } => { valid_id(&id)?; let mut chat = self.store.conversation(&id)?; chat.local_help = enabled; self.store.save_chat(&chat)?; }
             Command::Brainstorm { id, enabled } => { valid_id(&id)?; let mut chat = self.store.conversation(&id)?; chat.brainstorm = enabled; self.store.save_chat(&chat)?; }
             Command::VoiceStart { id: chat_id, speed, voice: voice_name } => {
                 valid_id(&chat_id)?;
@@ -623,11 +624,21 @@ impl Core {
         self.idle(&input.conversation_id)?;
         let c = self.store.conversation(&input.conversation_id)?;
         if self.voice.as_ref().is_some_and(|v| v.conversation_id == c.id && v.status == "active") { return Err("Pause ou encerre a conversa por voz antes de enviar pelo campo de mensagem.".into()); }
+        if let Some(model) = input.local_model { return self.submit_local_text(c, input.text, model); }
         if input.text.trim().is_empty() && c.draft_media.is_empty() { return Err("Digite uma mensagem ou anexe uma imagem.".into()); }
         if input.local_image { return self.submit_local_image(c, input.text); }
         self.validate_draft_media(&c)?;
         if c.draft_media.iter().any(|id| self.store.media(id).is_ok_and(|a| a.kind == "audio")) && input.text.trim().is_empty() { return Err("Transcreva e revise a gravação antes de enviar. O provedor receberá texto.".into()); }
         self.submit(&c.id, input.text, c.draft_media.clone(), input.confirm_transfer, input.generate_image, true).map(|_| ())
+    }
+    /// Envia só este texto ao Ollama. Não depende do modelo, da conta nem da cota da conversa.
+    fn submit_local_text(&mut self, mut c: Conversation, prompt: String, model: String) -> Result<(), String> {
+        if prompt.trim().is_empty() { return Err("Escreva o que o modelo local deve fazer.".into()); }
+        let account = self.store.state()?.accounts.into_iter()
+            .find(|a| a.provider == Provider::Ollama && a.models.iter().any(|m| m.id == model))
+            .ok_or("Modelo local indisponível. Abra o Ollama e atualize a conexão em Contas.")?;
+        if c.draft.trim() == prompt.trim() { c.draft.clear(); }
+        self.queue_local(c, prompt, account.id, model, true)
     }
     /// Uses the ComfyUI on this PC, whatever the chat model is. The chat binding is not touched.
     fn submit_local_image(&mut self, mut c: Conversation, prompt: String) -> Result<(), String> {
@@ -636,12 +647,16 @@ impl Core {
         let account = self.store.state()?.accounts.into_iter().find(|a| a.provider == Provider::Comfyui).ok_or("Configure o ComfyUI em Imagem local.")?;
         let settings = account.image.unwrap_or_default();
         let model = if settings.checkpoint.is_empty() { account.models.first().map(|m| m.id.clone()).unwrap_or_default() } else { settings.checkpoint };
+        c.draft.clear();
+        self.queue_local(c, prompt, account.id, model, false)
+    }
+    fn queue_local(&mut self, mut c: Conversation, prompt: String, account_id: String, model: String, helper: bool) -> Result<(), String> {
         let at = now();
         let run = Run {
             context: ContextLog::default(), preparing_handoff: false, checkpoint: None, handoffs: vec![],
-            id: id(), conversation_id: c.id.clone(), account_id: Some(account.id), model, reported_model: None,
+            id: id(), conversation_id: c.id.clone(), account_id: Some(account_id), model, reported_model: None,
             status: "queued".into(), error: None, created_at: at,
-            generate_image: true, image_status: Some("waiting".into()), local_image: true,
+            generate_image: !helper, image_status: (!helper).then(|| "waiting".into()), local_image: !helper, local_helper: helper,
         };
         let message = |role: &str, text: String, created_at: i64| Message {
             id: id(), conversation_id: c.id.clone(), role: role.into(), text, created_at,
@@ -649,7 +664,6 @@ impl Core {
         };
         let user = message("user", prompt, at);
         let answer = message("assistant", String::new(), at + 1);
-        c.draft.clear();
         c.updated_at = at;
         if c.title == "Nova conversa" { c.title = user.text.trim().chars().take(60).collect(); }
         self.store.transaction(|| {
@@ -661,12 +675,13 @@ impl Core {
         self.pending.push_back(Pending { relay: None, target: None, run, user, answer, allowed: None });
         Ok(())
     }
-    fn start_local_image(&mut self, mut item: Pending) -> Result<(), String> {
+    fn start_local(&mut self, mut item: Pending) -> Result<(), String> {
         let found = self.store.state()?.accounts.into_iter().find(|a| Some(&a.id) == item.run.account_id.as_ref());
+        let helper = item.run.local_helper;
         let Some(account) = found else {
             item.run.status = "failed".into();
-            item.run.image_status = Some("failed".into());
-            item.run.error = Some("Configure o ComfyUI em Imagem local.".into());
+            if !helper { item.run.image_status = Some("failed".into()); }
+            item.run.error = Some(if helper { "Reconecte o Ollama em Contas." } else { "Configure o ComfyUI em Imagem local." }.into());
             return self.store.save_run(&item.run);
         };
         let run = item.run.id.clone();
@@ -679,14 +694,29 @@ impl Core {
         let client = self.client(&account);
         let cancel = CancellationToken::new();
         let (updates, mut rx) = mpsc::channel(64);
-        let turn = Turn {
-            web: false, generate_image: true, image: Some(account.image.clone().unwrap_or_default()),
+        // O modelo local vê apenas o que o usuário já enviou direto a ele.
+        let local_history = if helper {
+            let state = self.store.state()?;
+            state.messages.iter().filter(|m| {
+                m.conversation_id == item.run.conversation_id && m.id != item.user.id && m.id != item.answer.id && !m.text.is_empty()
+                    && m.run_id.as_ref().is_some_and(|id| state.runs.iter().any(|r| &r.id == id && r.local_helper))
+            }).cloned().collect()
+        } else { vec![] };
+        let mut turn = Turn {
+            web: false, generate_image: !helper, image: (!helper).then(|| account.image.clone().unwrap_or_default()),
             model: item.run.model.clone(), parts: vec![crate::providers::TurnPart::Text(item.user.text.clone())],
-            local_history: vec![], binding: None, updates, cancel: cancel.clone(),
+            local_history, binding: None, updates, cancel: cancel.clone(),
         };
         self.active.insert(run.clone(), Active { switching: false, item, account, cancel });
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
+            if helper {
+                let context = tokio::select! {
+                    _ = turn.cancel.cancelled() => None,
+                    info = crate::desktop::context(true, None) => Some(info),
+                };
+                if let Some(info) = context { turn.parts.insert(0, info); }
+            }
             let forward = async {
                 while let Some(update) = rx.recv().await {
                     if tx.send(Event::Update(run.clone(), update)).await.is_err() { break; }
@@ -744,7 +774,7 @@ impl Core {
             status: "queued".into(),
             error: None,
             created_at: at,
-            generate_image, image_status: if generate_image { Some("waiting".into()) } else { None }, local_image: false,
+            generate_image, image_status: if generate_image { Some("waiting".into()) } else { None }, local_image: false, local_helper: false,
         };
         let user = Message {
             id: id(),
@@ -804,7 +834,7 @@ impl Core {
             let Some(mut item) = self.pending.pop_front() else {
                 break;
             };
-            if item.run.local_image { self.start_local_image(item)?; continue; }
+            if item.run.local_image || item.run.local_helper { self.start_local(item)?; continue; }
             let c = self.store.conversation(&item.run.conversation_id)?;
             if let (Some(t), Some(policy)) = (&item.target, &item.relay) {
                 let accounts = self.store.state()?.accounts;
@@ -863,8 +893,19 @@ impl Core {
             context.load(&self.store);
             let private:HashSet<_>=snapshot.runs.iter().filter(|r|r.conversation_id==c.id&&r.context.local_only).map(|r|r.id.as_str()).collect();
             let reset=context.active()||snapshot.runs.iter().any(|r|r.conversation_id==c.id&&!r.context.sources.is_empty());
+            // A sessão do provedor não conhece a resposta local; reenvia o histórico uma vez.
+            let helped = snapshot.runs.iter()
+                .filter(|r| r.conversation_id == c.id && r.id != item.run.id && !r.local_image)
+                .max_by_key(|r| r.created_at)
+                .is_some_and(|r| r.local_helper);
+            let help = if local || !c.local_help || item.run.generate_image { None } else {
+                let models: Vec<&str> = snapshot.accounts.iter()
+                    .filter(|a| a.provider == Provider::Ollama && a.connected && !a.paused)
+                    .flat_map(|a| &a.models).map(|m| m.id.as_str()).collect();
+                crate::desktop::local_help(&models)
+            };
             let binding = c.binding.filter(|b| {
-                if reset||!private.is_empty(){return false}
+                if helped||reset||!private.is_empty(){return false}
                 if item.target.is_some() { return false; }
                 b.account_id == account.id && b.model == c.model && !b.session_id.is_empty()
             });
@@ -930,6 +971,7 @@ impl Core {
                     }
                 });
                 let mut parts=parts;
+                if let Some(help)=help {parts.insert(0,help);}
                 let (mut log,extra,vectors)=tokio::select! {
                     _=token.cancelled()=>{drop(updates);let _=forwarder.await;let _=tx.send(Event::Finished(run,Err("Cancelado".into()))).await;return;},
                     data=context.render()=>data,
@@ -1092,6 +1134,7 @@ impl Core {
                             self.store.save_message(&active.item.answer)?;
                         }
                     }
+                    Update::Session(_) if active.item.run.local_helper => {}
                     Update::Session(session_id) => {
                         let mut c = self.store.conversation(&active.item.run.conversation_id)?;
                         c.binding = Some(Binding {
@@ -1177,6 +1220,7 @@ impl Core {
                         result.err()
                     };
                     let mut created = None;
+                    let side = a.item.run.local_image || a.item.run.local_helper;
                     if !uncertain && !a.item.run.generate_image && a.item.answer.text.contains("[[criar-pasta:")
                         && self.store.conversation(&a.item.run.conversation_id)?.workspace.task.is_empty() {
                         let (body,result) = crate::desktop::apply_folder(&a.item.user.text,&a.item.answer.text);
@@ -1197,11 +1241,11 @@ impl Core {
                         }
                         self.store.save_run(&a.item.run)?;
                         self.store.save_message(&a.item.answer)?;
-                        if !uncertain && !a.item.run.local_image {
+                        if !uncertain && !side {
                             let c=self.store.conversation(&a.item.run.conversation_id)?;
                             harness::learn(&self.store,&c,&a.item.user,&a.item.answer)?;
                         }
-                        if uncertain && !a.item.run.local_image {
+                        if uncertain && !side {
                             let mut c = self.store.conversation(&a.item.run.conversation_id)?;
                             c.binding = Some(Binding {
                                 account_id: a.account.id.clone(),
@@ -1214,8 +1258,8 @@ impl Core {
                         Ok(())
                     })?;
                     self.scheduler.release(&run);
-                    // Atualiza a conexão exibida quando o ComfyUI não respondeu.
-                    if a.item.run.local_image && a.item.run.status == "failed" { self.refresh(&a.account.id); }
+                    // Atualiza a conexão exibida quando o serviço local não respondeu.
+                    if side && a.item.run.status == "failed" { self.refresh(&a.account.id); }
                     // O Ollama pode ter sido aberto por esta mensagem.
                     if a.account.provider == Provider::Ollama && a.account.problem.is_some() { self.refresh(&a.account.id); }
                     let status = a.item.run.status.clone();
@@ -1818,7 +1862,7 @@ mod tests {
             conversation_id: c.id.clone(),
             text: "Mensagem fictícia".into(),
             confirm_transfer: confirm,
-            generate_image: false, local_image: false,
+            generate_image: false, local_image: false, local_model: None,
         })
     }
     #[test]
@@ -1877,7 +1921,7 @@ mod tests {
         let image=core.import_media(&c.id,"image","sprite.png",&png()).unwrap();
         for mode in ["manual","auto"]{
             if mode=="auto"{core.save_entry(Entry{kind:"settings".into(),title:"Preferências".into(),project:project.clone(),extra:json!({"learning":"auto"}),..Default::default()}).unwrap();}
-            core.send(SendRequest{conversation_id:c.id.clone(),text:"Lembre que o farol é azul".into(),confirm_transfer:false,generate_image:false,local_image:false}).unwrap();
+            core.send(SendRequest{conversation_id:c.id.clone(),text:"Lembre que o farol é azul".into(),confirm_transfer:false,generate_image:false,local_image:false,local_model:None}).unwrap();
             core.drain().unwrap();
             let run=core.active.keys().next().unwrap().clone();
             core.event(Event::Finished(run,Ok(()))).unwrap();
@@ -2048,7 +2092,7 @@ mod tests {
         let target=temp.path().join("teste do ia master");
         let path=target.to_str().unwrap();
         for success in [false,true] {
-            core.send(SendRequest{conversation_id:c.id.clone(),text:format!("Crie a pasta {path}"),confirm_transfer:false,generate_image:false,local_image:false}).unwrap();
+            core.send(SendRequest{conversation_id:c.id.clone(),text:format!("Crie a pasta {path}"),confirm_transfer:false,generate_image:false,local_image:false,local_model:None}).unwrap();
             core.drain().unwrap();
             let run=core.active.keys().next().unwrap().clone();
             core.event(Event::Update(run.clone(),Update::Text(format!("[[criar-pasta:{path}]]")))).unwrap();
@@ -2108,7 +2152,7 @@ mod tests {
             conversation_id: c.id,
             text: "Instalação guiada de mistral:7b via Ollama no IAMaster".into(),
             confirm_transfer: false,
-            generate_image: false, local_image: false,
+            generate_image: false, local_image: false, local_model: None,
         }).unwrap();
         core.drain().unwrap();
         let run = core.active.keys().next().unwrap().clone();
@@ -2318,7 +2362,7 @@ mod tests {
             status: "running".into(),
             error: None,
             created_at: now(),
-            generate_image: false, image_status: None, local_image: false,
+            generate_image: false, image_status: None, local_image: false, local_helper: false,
         };
         s.save_run(&run).unwrap();
         let m = Message {
@@ -2529,7 +2573,7 @@ mod tests {
         let mut c = chat(&f.core, Some(&a));
         c.binding = Some(Binding { account_id: a.id.clone(), provider: Provider::Codex, model: "fixed-model".into(), session_id: "sessao".into() });
         f.core.store.save_chat(&c).unwrap();
-        let local = |core: &mut Core| core.send(SendRequest { conversation_id: c.id.clone(), text: "a lighthouse".into(), confirm_transfer: false, generate_image: false, local_image: true });
+        let local = |core: &mut Core| core.send(SendRequest { conversation_id: c.id.clone(), text: "a lighthouse".into(), confirm_transfer: false, generate_image: false, local_image: true, local_model: None });
         assert!(local(&mut f.core).unwrap_err().contains("Configure"));
         let id = f.core.command(Command::CreateAccount { input: NewAccount { provider: Provider::Comfyui, name: "ComfyUI".into() } }).unwrap().unwrap();
         let invalid = ImageSettings { steps: 500, ..Default::default() };
@@ -2563,9 +2607,45 @@ mod tests {
         assert!(!f.core.active.values().next().unwrap().item.run.local_image);
     }
     #[test]
+    fn user_reaches_the_local_model_without_the_main_one() {
+        let mut f = fixture();
+        let mut main = account(&f.core, None, 0);
+        let mut c = chat(&f.core, Some(&main));
+        c.binding = Some(Binding { account_id: main.id.clone(), provider: Provider::Codex, model: "fixed-model".into(), session_id: "sessao".into() });
+        c.draft = "rascunho".into();
+        f.core.store.save_chat(&c).unwrap();
+        // O modelo da conversa está fora do ar; o envio direto não depende dele.
+        main.connected = false;
+        f.core.store.save_account(&main).unwrap();
+        let local = |core: &mut Core, text: &str| core.send(SendRequest { conversation_id: c.id.clone(), text: text.into(), confirm_transfer: false, generate_image: false, local_image: false, local_model: Some("qwen".into()) });
+        assert!(local(&mut f.core, "Resuma").unwrap_err().contains("indisponível"));
+        let mut ollama = account(&f.core, None, 0);
+        ollama.provider = Provider::Ollama;
+        ollama.models[0].id = "qwen".into();
+        f.core.store.save_account(&ollama).unwrap();
+
+        local(&mut f.core, "Resuma").unwrap();
+        f.core.drain().unwrap();
+        let run = f.core.active.keys().next().unwrap().clone();
+        assert_eq!(f.core.active[&run].item.run.model, "qwen");
+        f.core.event(Event::Update(run.clone(), Update::Session(String::new()))).unwrap();
+        f.core.event(Event::Update(run.clone(), Update::Text("Resumo local".into()))).unwrap();
+        f.core.event(Event::Finished(run, Ok(()))).unwrap();
+        let saved = f.core.store.conversation(&c.id).unwrap();
+        assert_eq!(saved.binding.unwrap().session_id, "sessao");
+        assert_eq!((saved.model.as_str(), saved.draft.as_str()), ("fixed-model", "rascunho"));
+        let state = f.core.store.state().unwrap();
+        assert_eq!((state.runs[0].status.as_str(), state.messages[1].text.as_str()), ("completed", "Resumo local"));
+        // A resposta local entra no histórico do modelo principal.
+        assert!(!local_image(&state, &state.messages[1]));
+
+        f.core.command(Command::LocalHelp { id: c.id.clone(), enabled: false }).unwrap();
+        assert!(!f.core.store.conversation(&c.id).unwrap().local_help);
+    }
+    #[test]
     fn generation_without_binary_is_failed_instead_of_claiming_image_success() {
         let mut f = fixture(); let a = account(&f.core, None, 0); let c = chat(&f.core, Some(&a));
-        f.core.send(SendRequest { conversation_id: c.id, text: "Imagem fictícia".into(), confirm_transfer: false, generate_image: true, local_image: false }).unwrap();
+        f.core.send(SendRequest { conversation_id: c.id, text: "Imagem fictícia".into(), confirm_transfer: false, generate_image: true, local_image: false, local_model: None }).unwrap();
         f.core.drain().unwrap(); let run = f.core.active.keys().next().unwrap().clone();
         f.core.event(Event::Update(run.clone(), Update::Text("Descrição textual".into()))).unwrap();
         f.core.event(Event::Finished(run, Ok(()))).unwrap();

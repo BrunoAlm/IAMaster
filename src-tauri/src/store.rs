@@ -182,6 +182,7 @@ impl Store {
                 r.error =
                     Some("Execução interrompida ao fechar. Não reenviada automaticamente.".into());
                 self.save_run(&r)?;
+                if r.local_image || r.local_helper { continue; }
                 let mut c = self.conversation(&r.conversation_id)?;
                 if let Some(b) = &mut c.binding {
                     b.session_id.clear();
