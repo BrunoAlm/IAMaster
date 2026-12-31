@@ -27,6 +27,7 @@ import type {
   Reply,
 } from '../shared/contracts';
 import { readMedia } from './desktop';
+import { BrandSelect } from './Brand';
 import { TeamEditor, Task, ToolBox } from './HarnessActions';
 import { fresh, visible, runTeam } from './teamRunner';
 export { fresh } from './teamRunner';
@@ -288,7 +289,14 @@ function Fields({
               onChange={(a) => extra({ path: a.target.value })}
             />
           </label>
-          <button type="button" onClick={() => void invoke<string | null>('harness_pick_folder').then(path => path && extra({ path })).catch(err => alert(String(err)))}>
+          <button
+            type="button"
+            onClick={() =>
+              void invoke<string | null>('harness_pick_folder')
+                .then((path) => path && extra({ path }))
+                .catch((err) => alert(String(err)))
+            }
+          >
             Escolher pasta…
           </button>
         </div>
@@ -420,16 +428,21 @@ function Fields({
         <>
           <label>
             Modelo preferido
-            <select value={x.route ?? ''} onChange={(a) => extra({ route: a.target.value })}>
-              <option value="">Usar modelo da conversa</option>
-              {state.accounts.flatMap((a) =>
-                a.models.map((m) => (
-                  <option key={a.id + m.id} value={JSON.stringify([a.id, m.id, a.identity])}>
-                    {a.name} · {m.id}
-                  </option>
-                )),
-              )}
-            </select>
+            <BrandSelect
+              value={x.route ?? ''}
+              pick={(route) => extra({ route })}
+              options={[
+                { value: '', label: 'Usar modelo da conversa' },
+                ...state.accounts.flatMap((a) =>
+                  a.models.map((m) => ({
+                    value: JSON.stringify([a.id, m.id, a.identity]),
+                    label: `${a.name} · ${m.id}`,
+                    provider: a.provider,
+                    model: m.id,
+                  })),
+                ),
+              ]}
+            />
           </label>
           <details>
             <summary>Skills, memórias e ferramentas</summary>

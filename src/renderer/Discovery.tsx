@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ExternalLink, ChevronRight, RefreshCw, Sparkles, Check } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
+import { BrandIcon } from './Brand';
 import { assess, gb, type Hardware } from '../shared/hardware';
 import {
   goals,
@@ -374,6 +375,7 @@ export function Discovery({ d, done }: { d: ReturnType<typeof useDiscovery>; don
                       if (await d.pick(m)) done();
                     }}
                   >
+                    <BrandIcon provider="ollama" model={m.id} />
                     <span>
                       {m.id}
                       <small>
@@ -435,6 +437,7 @@ function CommunityList({
               }
             }}
           >
+            {model && <BrandIcon provider="ollama" model={id} />}
             <span>
               <small>
                 {kind} · {label}
