@@ -122,8 +122,8 @@ export function LocalImages({
             />
           </label>
           <p className="field-hint">
-            Escreva a descrição na conversa e clique no pincel. Modelos SD 1.5 e SDXL entendem
-            melhor descrições em inglês.
+            Na conversa, escreva @, escolha o ComfyUI, descreva a imagem e aperte Enter. Modelos SD
+            1.5 e SDXL entendem melhor descrições em inglês.
           </p>
         </>
       )}

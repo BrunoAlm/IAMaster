@@ -565,12 +565,6 @@ export function Harness({ loc, state, chat, command, go, select }: Props & { loc
     const r = await command({ type: 'conversation.create' });
     if (!r.ok) throw Error(r.error);
     const id = r.createdId!;
-    if (chat?.model)
-      await command({
-        type: 'conversation.select',
-        id,
-        selection: { provider: chat.provider, model: chat.model, accountId: chat.accountId },
-      });
     await workspace(
       r.state.conversations.find((c) => c.id === id)!,
       { project },
