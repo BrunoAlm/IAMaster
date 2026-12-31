@@ -1,3 +1,4 @@
+import { BrandSelect } from './Brand';
 import { guidePrompt, guideThread, userQuestion } from '../shared/guide';
 import './guide.css';
 import { DialogHeader, Status } from './Controls';
@@ -393,21 +394,20 @@ export function LocalModels({ state, chat, open, close, command, connect, useMod
                       Ollama em uma conversa separada. Nenhum comando é executado pelo assistente.
                     </Hint>
                   </div>
-                  <select
+                  <BrandSelect
                     id="local-guide-model"
                     disabled={busy || pending}
                     value={selected.key}
-                    onChange={(e) => {
-                      choose(e.target.value);
+                    pick={(key) => {
+                      choose(key);
                       setError('');
                     }}
-                  >
-                    {options.map((o) => (
-                      <option key={o.key} value={o.key}>
-                        {o.a.name} · {o.m.name}
-                      </option>
-                    ))}
-                  </select>
+                    options={options.map((o) => ({
+                      value: o.key,
+                      label: `${o.a.name} · ${o.m.name}`,
+                      provider: o.a.provider,
+                    }))}
+                  />
                 </div>
                 <div
                   className="guide-log"

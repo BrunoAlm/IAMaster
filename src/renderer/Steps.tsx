@@ -9,6 +9,7 @@ import type {
   NewFlow,
   NewFlowStep,
 } from '../shared/contracts';
+import { BrandSelect } from './Brand';
 import { canAccept, maxCalls, usable } from '../shared/steps';
 
 const roles: Record<FlowRole, string> = {
@@ -117,25 +118,23 @@ export function StepsEditor({
                   </option>
                 ))}
               </select>
-              <select
+              <BrandSelect
                 className="steps-model"
                 aria-label={`Modelo da etapa ${i + 1}`}
                 value={JSON.stringify([s.accountId, s.model])}
-                onChange={(e) => {
-                  const [accountId, model] = JSON.parse(e.target.value) as [string, string];
+                pick={(value) => {
+                  const [accountId, model] = JSON.parse(value) as [string, string];
                   change(i, { accountId, model });
                 }}
-              >
-                {list.map((a) => (
-                  <optgroup key={a.id} label={a.name}>
-                    {a.models.map((m) => (
-                      <option key={m.id} value={JSON.stringify([a.id, m.id])}>
-                        {a.name} · {m.id}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
+                options={list.flatMap((a) =>
+                  a.models.map((m) => ({
+                    value: JSON.stringify([a.id, m.id]),
+                    label: `${a.name} · ${m.id}`,
+                    provider: a.provider,
+                    model: m.id,
+                  })),
+                )}
+              />
               <button
                 type="button"
                 className="icon-button"

@@ -851,3 +851,107 @@ kbd {
 .steps-offer {
   margin-top: var(--s2);
 }
+.brand-icon {
+  display: inline-block;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+}
+/* O azul do Qwen some no tema escuro sem um fundo claro. */
+.brand-qwen {
+  box-sizing: border-box;
+  padding: 1px;
+  border-radius: 4px;
+  background: light-dark(transparent, #fff);
+}
+/* Amarelo sobre branco não aparece: usa o azul da própria marca. */
+.brand-comfyui {
+  box-sizing: border-box;
+  padding: 2px;
+  border-radius: 4px;
+  background: #172dd7;
+}
+i.brand-icon {
+  background: currentColor;
+  mask: center / contain no-repeat;
+}
+.choices button > .brand-icon,
+.discover-item > .brand-icon {
+  width: 22px;
+  height: 22px;
+}
+.symbol .brand-icon {
+  width: 22px;
+  height: 22px;
+}
+.message-meta .brand-icon {
+  width: 15px;
+  height: 15px;
+}
+@supports (appearance: base-select) {
+  select.brand-select,
+  select.brand-select::picker(select) {
+    appearance: base-select;
+  }
+  select.brand-select {
+    display: flex;
+    align-items: center;
+    padding: 0 var(--s3);
+    background-image: none;
+  }
+  .brand-select > button,
+  .brand-select option {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    min-width: 0;
+  }
+  .brand-select > button {
+    flex: 1;
+    overflow: hidden;
+  }
+  .brand-select > button span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .brand-select::picker-icon {
+    color: var(--muted);
+    font-size: 10px;
+  }
+  .brand-select::picker(select) {
+    max-height: 320px;
+    margin: var(--s1) 0;
+    padding: var(--s1);
+    border: 1px solid var(--field-line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--elevation);
+    font-size: var(--body);
+    font-weight: 400;
+  }
+  .brand-select option {
+    min-height: var(--control);
+    padding: var(--s1) var(--s3);
+    border-radius: var(--radius-sm);
+  }
+  .brand-select option:is(:hover, :focus-visible):enabled {
+    background: var(--hover);
+    outline: none;
+  }
+  .brand-select option:checked {
+    background: var(--tint);
+  }
+  .brand-select option:disabled {
+    color: var(--muted);
+  }
+  .brand-select option:disabled::checkmark {
+    display: none;
+  }
+  .brand-select option::checkmark {
+    order: 1;
+    margin-left: auto;
+  }
+}

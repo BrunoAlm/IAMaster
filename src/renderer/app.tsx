@@ -20,6 +20,7 @@ import './style.css';
 import { applyTheme } from './theme';
 import { DialogHeader, ThemeSetting, Status } from './Controls';
 import { ModelFolder } from './ModelFolder';
+import { BrandIcon, BrandSelect } from './Brand';
 import { StepsEditor, StepsStatus } from './Steps';
 import { readableMark, splitSteps } from '../shared/steps';
 import { desktop, mediaCommand } from './desktop';
@@ -38,7 +39,6 @@ import {
   AudioLines,
   Monitor,
   RefreshCw,
-  Bot,
   Brush,
   UserPlus,
   ArrowUp,
@@ -130,21 +130,18 @@ function LocalSend({
 }) {
   if (!models.length) return null;
   return (
-    <select
+    <BrandSelect
       className="local-send"
       aria-label="Enviar ao modelo local"
       title="Envia só este texto a um modelo do Ollama. A resposta entra na conversa e o modelo principal a recebe na próxima mensagem."
       value=""
       disabled={disabled}
-      onChange={(e) => send(e.target.value)}
-    >
-      <option value="" disabled>
-        Modelo local
-      </option>
-      {models.map((m) => (
-        <option key={m}>{m}</option>
-      ))}
-    </select>
+      pick={send}
+      options={[
+        { value: '', label: 'Modelo local', disabled: true },
+        ...models.map((m) => ({ value: m, label: m, provider: 'ollama' as const, model: m })),
+      ]}
+    />
   );
 }
 function App() {
@@ -687,7 +684,7 @@ function App() {
             disabled={!!currentRun || voiceActive}
             onClick={() => setDialog('models')}
           >
-            <Sparkles />
+            {chat?.model ? <BrandIcon provider={chat.provider} model={chat.model} /> : <Sparkles />}
             <span>{chat?.model || 'Escolher modelo'}</span>
             <ChevronDown />
           </button>
@@ -802,6 +799,7 @@ function App() {
                     <div className="message-body">
                       {m.role === 'assistant' && (
                         <div className="message-meta">
+                          {a && <BrandIcon provider={a.provider} model={run?.model} />}
                           <strong>
                             {a ? (run?.step ? a.name : names[a.provider]) : 'Assistente'}
                           </strong>
@@ -1309,10 +1307,14 @@ function App() {
               <form onSubmit={(e) => void connect(e)}>
                 <label>
                   Provedor
-                  <select value={provider} onChange={(e) => setProvider(e.target.value as any)}>
-                    <option value="codex">Codex · ChatGPT</option>
-                    <option value="claude">Claude · Claude Code</option>
-                  </select>
+                  <BrandSelect
+                    value={provider}
+                    pick={(value) => setProvider(value as typeof provider)}
+                    options={[
+                      { value: 'codex', label: 'Codex · ChatGPT', provider: 'codex' },
+                      { value: 'claude', label: 'Claude · Claude Code', provider: 'claude' },
+                    ]}
+                  />
                 </label>
                 <label>
                   Apelido da conta
@@ -1472,7 +1474,7 @@ function AccountCard({
     <div className="account-card">
       <div className="account-title">
         <span className="symbol">
-          <Bot />
+          <BrandIcon provider={a.provider} />
         </span>
         <div>
           {name === null ? (
