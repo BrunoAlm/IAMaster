@@ -144,7 +144,16 @@ export interface VideoRequest {
   file: string | null;
   error: string | null;
   note: string | null;
-  needs: 'install' | 'login' | null;
+  needs: 'install' | 'login' | 'space' | null;
+  space?: string | null;
+  spaces?: VideoSpace[];
+}
+export interface VideoSpace {
+  id: string;
+  name: string | null;
+  plan: string | null;
+  credits: number | null;
+  selected: boolean;
 }
 export interface GoogleFlowRequest {
   scene: string;
@@ -390,8 +399,14 @@ export type Command =
   | { type: 'voice.interrupt'; id: string; audioStoppedAt: number | null }
   | { type: 'voice.played'; id: string; turnId: string; index: number }
   | { type: 'video.create'; id: string; prompt: string }
-  | { type: 'video.price'; id: string; model: string; options: Record<string, string> }
-  | { type: 'video.generate'; id: string; cost: number }
+  | {
+      type: 'video.price';
+      id: string;
+      model: string;
+      options: Record<string, string>;
+      space?: string;
+    }
+  | { type: 'video.generate'; id: string; cost: number; space: string }
   | { type: 'video.check'; id: string }
   | { type: 'diagnostics' };
 export type MediaCommand =

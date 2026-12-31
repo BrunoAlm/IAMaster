@@ -1,10 +1,11 @@
 //! Cartões de vídeo na conversa. Um clique gera uma vez; depois disso, só consultas.
 use super::*;
-use crate::higgsfield::{self, Fail, Sent, Stop};
+use crate::higgsfield::{self, Fail, Quote, Sent, Stop};
 use std::path::{Path, PathBuf};
 
 pub enum VideoEvent {
-    Priced(Vec<String>, Result<f64, Fail>),
+    /// Opções e espaço da consulta: uma resposta atrasada não serve para outra escolha.
+    Priced(Vec<String>, Option<String>, Quote),
     Sent(Result<Sent, Fail>),
     Found(Result<Option<String>, Fail>),
     Finished(Result<PathBuf, Stop>),
@@ -53,34 +54,46 @@ impl Core {
         if c.title == "Nova conversa" { c.title = prompt.trim().chars().take(60).collect(); }
         c.updated_at = at;
         self.store.transaction(|| { self.store.save_message(&user)?; self.store.save_message(&answer)?; self.store.save_chat(&c) })?;
-        self.price_video(&answer.id, None)?;
+        self.price_video(&answer.id, None, None)?;
         Ok(c.id)
     }
-    /// Consulta o preço. Não gasta créditos. Trocar qualquer opção apaga o preço anterior.
-    pub(super) fn price_video(&mut self, id: &str, choice: Option<(String, std::collections::BTreeMap<String, String>)>) -> Result<(), String> {
+    /// Consulta o preço. Não gasta créditos. Trocar qualquer opção ou o espaço apaga o preço anterior.
+    pub(super) fn price_video(&mut self, id: &str, choice: Option<(String, std::collections::BTreeMap<String, String>)>, space: Option<String>) -> Result<(), String> {
         let (message, old) = self.video(id).ok_or("Cartão de vídeo não encontrado.")?;
         if !["ready", "pricing", "failed", "missing"].contains(&old.status.as_str()) { return Err("Este vídeo já foi pedido.".into()); }
         let (model, options) = choice.unwrap_or((old.model, old.options));
         let mut card = higgsfield::card(&old.prompt, Some(&model), options)?;
         card.past = old.past;
         card.past.extend(old.job);
+        if space.as_ref().is_some_and(|s| !old.spaces.iter().any(|known| &known.id == s)) { return Err("Espaço do Higgsfield inválido.".into()); }
+        card.space_picked = space.is_some() || old.space_picked;
+        card.space = space.or(old.space);
+        card.spaces = old.spaces;
+        if card.space.is_none() {
+            // A última escolha da pessoa vale para os cartões novos, enquanto o espaço existir.
+            card.space = self.store.state()?.messages.into_iter().filter(|m| m.video.as_ref().is_some_and(|v| v.space_picked))
+                .max_by_key(|m| m.created_at).and_then(|m| m.video?.space);
+        }
         card.status = "pricing".into();
+        let wanted = card.space.clone();
         let args = higgsfield::args(&card)?;
         self.save_video(message, card)?;
         self.video_task(id, async move {
             let result = match higgsfield::executable() {
-                Ok(exe) => higgsfield::cost(&exe, &args).await,
-                Err(text) => Err(Fail { text, needs: Some("install"), unsure: false }),
+                Ok(exe) => higgsfield::quote(&exe, &args, wanted.as_deref()).await,
+                Err(text) => Quote { spaces: vec![], space: wanted.clone(), price: Err(Fail { text, needs: Some("install"), unsure: false }) },
             };
-            VideoEvent::Priced(args, result)
+            VideoEvent::Priced(args, wanted, result)
         });
         Ok(())
     }
-    /// O único caminho que gasta créditos: exige o preço que estava no botão.
-    pub(super) fn generate_video(&mut self, id: &str, agreed: f64) -> Result<(), String> {
+    /// O único caminho que gasta créditos: exige o preço e o espaço que estavam no cartão.
+    pub(super) fn generate_video(&mut self, id: &str, agreed: f64, space: &str) -> Result<(), String> {
         let (message, mut card) = self.video(id).ok_or("Cartão de vídeo não encontrado.")?;
         if card.status != "ready" { return Err("Este vídeo já foi pedido.".into()); }
         if card.cost != Some(agreed) { return Err("O preço mudou. Confira o valor e clique de novo.".into()); }
+        if card.space.as_deref() != Some(space) || !card.spaces.iter().any(|s| s.id == space) { return Err("O espaço mudou. Confira qual vai pagar e clique de novo.".into()); }
+        let space = space.to_owned();
         let args = higgsfield::args(&card)?;
         // Gravado antes do envio: se o IAMaster fechar agora, o pedido fica em dúvida e não se repete.
         card.status = "sending".into();
@@ -88,7 +101,7 @@ impl Core {
         self.save_video(message, card)?;
         self.video_task(id, async move {
             VideoEvent::Sent(match higgsfield::executable() {
-                Ok(exe) => higgsfield::create(&exe, &args, agreed).await,
+                Ok(exe) => higgsfield::create(&exe, &args, &space, agreed).await,
                 Err(text) => Err(Fail { text, needs: Some("install"), unsure: false }),
             })
         });
@@ -102,12 +115,12 @@ impl Core {
             "uncertain" => {
                 card.status = "checking".into();
                 card.error = None;
-                let prompt = card.prompt.clone();
+                let (prompt, space) = (card.prompt.clone(), card.space.clone());
                 let known: Vec<String> = self.store.state()?.messages.into_iter().filter_map(|m| m.video).flat_map(|v| v.past.into_iter().chain(v.job)).collect();
                 self.save_video(message, card)?;
                 self.video_task(id, async move {
                     VideoEvent::Found(match higgsfield::executable() {
-                        Ok(exe) => higgsfield::find(&exe, &prompt, &known).await,
+                        Ok(exe) => higgsfield::find(&exe, &prompt, &known, space.as_deref()).await,
                         Err(text) => Err(Fail { text, needs: Some("install"), unsure: true }),
                     })
                 });
@@ -117,11 +130,11 @@ impl Core {
         Ok(())
     }
     fn watch_video(&self, id: &str) {
-        let Some(job) = self.video(id).and_then(|(_, card)| card.job) else { return };
+        let Some((job, space)) = self.video(id).and_then(|(_, card)| Some((card.job?, card.space))) else { return };
         let folder = self.videos.join("Higgsfield");
         self.video_task(id, async move {
             VideoEvent::Finished(match higgsfield::executable() {
-                Ok(exe) => higgsfield::finish(&exe, &job, &folder).await,
+                Ok(exe) => higgsfield::finish(&exe, &job, &folder, space.as_deref()).await,
                 Err(text) => Err(Stop::Later(text)),
             })
         });
@@ -132,9 +145,12 @@ impl Core {
         let mut watch = false;
         let fail = |card: &mut VideoCard, f: Fail| { card.error = Some(f.text); card.needs = f.needs.map(str::to_owned); };
         match (card.status.as_str(), event) {
-            ("pricing", VideoEvent::Priced(args, result)) if higgsfield::args(&card).as_ref() == Ok(&args) => {
+            ("pricing", VideoEvent::Priced(args, wanted, quote)) if higgsfield::args(&card).as_ref() == Ok(&args) && wanted == card.space => {
                 card.status = "ready".into();
-                match result { Ok(cost) => card.cost = Some(cost), Err(f) => fail(&mut card, f) }
+                if quote.space.is_none() { card.space_picked = false; }
+                card.space = quote.space;
+                card.spaces = quote.spaces;
+                match quote.price { Ok(cost) => card.cost = Some(cost), Err(f) => fail(&mut card, f) }
             }
             ("sending", VideoEvent::Sent(result)) => match result {
                 Ok(Sent::Jobs(jobs)) => {

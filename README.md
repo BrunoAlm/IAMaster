@@ -66,7 +66,8 @@ Também vale escrever direto, como `@gerar imagem ComfyUI`. Uma linha acima do t
 Escreva a cena com `@Vídeo Higgsfield` e aperte Enter, ou peça ao modelo da conversa. O cartão permite escolher Kling, Seedance ou Veo e mostra o preço em créditos. Só o clique em **Gerar por N créditos** envia o pedido, uma vez.
 
 - Exige o programa oficial (`npm install -g @higgsfield/cli`), login no navegador e um plano pago do Higgsfield.
-- Trocar o modelo ou uma opção consulta o preço de novo.
+- Se a conta tiver mais de um espaço de trabalho, escolha no cartão qual paga. A escolha vale só no IAMaster e é lembrada nos próximos vídeos.
+- Trocar o espaço, o modelo ou uma opção consulta o preço de novo.
 - Se a resposta se perder, o IAMaster avisa que não sabe se houve cobrança e oferece a consulta à conta. Ele não reenvia o pedido.
 - O vídeo é salvo em `Vídeos\IAMaster\Higgsfield`.
 
@@ -174,7 +175,6 @@ Executáveis nativos são encontrados no PATH e nas instalações Windows habitu
 O protótipo Electron foi preservado em `src/main`, `tests`, scripts históricos e no commit inicial `b45b4dd`. `npm run legacy:test` verifica seus cenários como referência. Dados e credenciais antigos não são migrados automaticamente; o [registro anterior](docs/etapa-1-desenvolvimento.md) mantém suas evidências. Os comandos principais agora executam Tauri.
 
 Imagens, mensagens por microfone e respostas faladas têm implementação inicial na etapa 2, ainda sem compilação/validação dessas mudanças. O provisionamento dos motores é uma ação explícita em Configurações. Conversação contínua pertence à etapa 3 e não foi iniciada. Nenhuma etapa será declarada concluída sem seus testes reais.
-
 
 ## Publicar o aplicativo Windows
 
