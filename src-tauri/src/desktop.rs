@@ -297,7 +297,7 @@ async fn subscription_smoke() {
     );
     let parts=vec![instructions,TurnPart::Text("Teste com placa fictícia TestBoard42. Use obrigatoriamente a ferramenta de pesquisa web agora para consultar a página oficial do Tauri Updater em v2.tauri.app. Responda com o nome da placa informada, o link encontrado e a data de atualização da página, se disponível. Se não conseguir usar a ferramenta, responda apenas INDISPONÍVEL.".into())];
     let result = client
-        .turn(Turn {
+        .turn(Turn { chrome: false,
             model,
             parts,
             web: true,

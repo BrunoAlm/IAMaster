@@ -155,6 +155,15 @@ async fn iamaster_media_read(window: tauri::WebviewWindow, core: tauri::State<'_
     core.read_media(id, thumbnail).await.map(tauri::ipc::Response::new)
 }
 
+/// Vídeo de um cartão desta conversa, para tocar no chat.
+#[tauri::command]
+async fn video_read(window: tauri::WebviewWindow, core: tauri::State<'_, core::Handle>, id: String) -> Result<tauri::ipc::Response, String> {
+    if window.label() != "main" { return Err("Janela não autorizada.".into()); }
+    model::valid_id(&id)?;
+    let path = core.flow_file(id).await?;
+    tokio::fs::read(&path).await.map(tauri::ipc::Response::new).map_err(|_| "O vídeo não está mais nesta pasta.".to_string())
+}
+
 #[tauri::command]
 async fn harness_pick_folder(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
     if window.label() != "main" { return Err("Janela não autorizada.".into()); }
@@ -189,7 +198,15 @@ pub fn run() {
                 None => app.path().app_local_data_dir()?,
             };
             let handle = app.handle().clone();
-            app.manage(core::start(root, move || {
+            // Com dados separados (testes), os vídeos também ficam separados.
+            let videos = match std::env::var_os("IAMASTER_DATA_DIR") {
+                Some(_) => root.join("videos"),
+                None => app.path().video_dir().unwrap_or_else(|_| root.join("videos")).join("IAMaster"),
+            };
+            // O Chrome salva sempre na pasta real do usuário; daqui só se lê.
+            let downloads = std::env::var_os("IAMASTER_DOWNLOADS_DIR").map(std::path::PathBuf::from)
+                .or_else(|| app.path().download_dir().ok()).unwrap_or_else(|| root.join("downloads"));
+            app.manage(core::start(root, downloads, videos, move || {
                 let _ = handle.emit_to("main", "iamaster:change", ());
             })?);
             if !cfg!(debug_assertions) || !std::env::args().any(|a| a == "--smoke-test") {
@@ -197,7 +214,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![startup_update, harness_pick_folder, harness_tools::harness_tool, catalog::community_models, catalog::open_model_page, catalog::ollama_catalog, catalog::ollama_size, pc_hardware, ollama_install, ollama_folder, ollama_download, comfyui_download, iamaster_command, iamaster_media_import, iamaster_media_read])
+        .invoke_handler(tauri::generate_handler![startup_update, video_read, harness_pick_folder, harness_tools::harness_tool, catalog::community_models, catalog::open_model_page, catalog::ollama_catalog, catalog::ollama_size, pc_hardware, ollama_install, ollama_folder, ollama_download, comfyui_download, iamaster_command, iamaster_media_import, iamaster_media_read])
         .build(tauri::generate_context!())
         .expect("Não foi possível iniciar IAMaster")
         .run(|handle, event| {

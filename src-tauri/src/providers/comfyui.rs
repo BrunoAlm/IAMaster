@@ -362,7 +362,7 @@ mod tests {
     fn turn(port: u16, checkpoint: &str, prompt: &str) -> (Turn, mpsc::Receiver<Update>) {
         let (updates, rx) = mpsc::channel(16);
         let image = ImageSettings { port: Some(port), checkpoint: checkpoint.into(), negative: "blurry".into(), ..Default::default() };
-        (Turn { model: String::new(), parts: vec![TurnPart::Text(prompt.into())], local_history: vec![], generate_image: true, image: Some(image), web: false, binding: None, updates, cancel: CancellationToken::new() }, rx)
+        (Turn { chrome: false, model: String::new(), parts: vec![TurnPart::Text(prompt.into())], local_history: vec![], generate_image: true, image: Some(image), web: false, binding: None, updates, cancel: CancellationToken::new() }, rx)
     }
 
     #[tokio::test]

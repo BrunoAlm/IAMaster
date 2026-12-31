@@ -163,6 +163,9 @@ pub struct Conversation {
     /// Permite que o modelo principal delegue partes ao Ollama deste PC.
     #[serde(default = "enabled")]
     pub local_help: bool,
+    /// O Claude desta conversa pode usar o Chrome para preparar vídeos no Flow.
+    #[serde(default)]
+    pub google_flow: bool,
 }
 fn enabled() -> bool { true }
 impl Conversation {
@@ -183,6 +186,7 @@ impl Conversation {
             brainstorm: false,
             last_folder: None,
             local_help: true,
+            google_flow: false,
         }
     }
 }
@@ -199,6 +203,29 @@ pub struct Message {
     pub media_ids: Vec<String>,
     #[serde(default)]
     pub speech: Option<SpeechOutput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub google_flow: Option<Box<GoogleFlowCard>>,
+}
+/// Vídeo preparado no Google Flow, à espera do clique do usuário.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GoogleFlowCard {
+    pub scene: String,
+    pub model: String,
+    pub duration: String,
+    pub resolution: String,
+    pub credits: f64,
+    pub page: Option<String>,
+    /// ready, generating, uncertain, stopped, missing ou completed.
+    pub status: String,
+    /// Autorização de uso único; some no clique.
+    pub code: Option<String>,
+    pub run: Option<String>,
+    pub sent: bool,
+    pub approved_at: i64,
+    pub download: Option<String>,
+    pub file: Option<String>,
+    pub note: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -442,6 +469,12 @@ pub enum Command {
     VoicePlayed { id: String, #[serde(rename = "turnId")] turn_id: String, index: u32 },
     #[serde(rename = "diagnostics")]
     Diagnostics,
+    #[serde(rename = "conversation.googleFlow")]
+    GoogleFlow { id: String, enabled: bool },
+    #[serde(rename = "googleFlow.generate")]
+    GoogleFlowGenerate { id: String, code: String },
+    #[serde(rename = "googleFlow.find")]
+    GoogleFlowFind { id: String },
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

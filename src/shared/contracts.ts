@@ -109,6 +109,7 @@ export interface Conversation {
   autoRead?: boolean;
   brainstorm?: boolean;
   localHelp?: boolean;
+  googleFlow?: boolean;
 }
 export type RunStatus = 'queued' | 'running' | 'completed' | 'cancelled' | 'failed' | 'interrupted';
 export interface Message {
@@ -120,6 +121,18 @@ export interface Message {
   runId: string | null;
   mediaIds?: string[];
   speech?: SpeechOutput | null;
+  googleFlow?: GoogleFlowRequest | null;
+}
+export interface GoogleFlowRequest {
+  scene: string;
+  model: string;
+  duration: string;
+  resolution: string;
+  credits: number;
+  status: 'ready' | 'generating' | 'uncertain' | 'stopped' | 'missing' | 'completed';
+  code: string | null;
+  file: string | null;
+  note: string | null;
 }
 export interface Run {
   context?: {
@@ -318,6 +331,9 @@ export type Command =
   | { type: 'send'; input: SendRequest }
   | { type: 'cancel'; id: string }
   | { type: 'conversation.localHelp'; id: string; enabled: boolean }
+  | { type: 'conversation.googleFlow'; id: string; enabled: boolean }
+  | { type: 'googleFlow.generate'; id: string; code: string }
+  | { type: 'googleFlow.find'; id: string }
   | { type: 'conversation.brainstorm'; id: string; enabled: boolean }
   | { type: 'voice.start'; id: string; speed: number; voice: string }
   | { type: 'voice.pause' | 'voice.resume'; id: string }

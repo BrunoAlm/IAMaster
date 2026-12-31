@@ -55,7 +55,7 @@ pub fn stable_chunks(text: &str, finished: bool, in_code: &mut bool) -> (Vec<Str
             consumed = offset;
             continue;
         }
-        if line.trim_start().starts_with("[[criar-pasta:") {
+        if ["[[criar-pasta:", "[[flow"].iter().any(|m| line.trim_start().starts_with(m)) {
             if !complete { break; }
             push(&mut chunks, &pending);
             pending.clear();
