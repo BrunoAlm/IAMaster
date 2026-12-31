@@ -158,6 +158,7 @@ pub fn start(root: PathBuf, downloads: PathBuf, videos: PathBuf, notify: impl Fn
             Ok(store) => store,
             Err(e) => { let _ = ready_tx.send(Err(e)); return; }
         };
+        let _ = store.drop_blank_chats();
         let media = match MediaStore::new(&root) { Ok(media) => media, Err(error) => { let _ = ready_tx.send(Err(error)); return; } };
         let mut core = Core { store, root, tx: actor_tx, runtime, notify: Arc::new(notify), scheduler: Scheduler::default(),
             clients: HashMap::new(), pending: VecDeque::new(), active: HashMap::new(), refreshing: HashSet::new(), logging_out: HashSet::new(), login: None, media, media_jobs: HashMap::new(), preview_speech: None, media_pins: HashMap::new(),
@@ -2484,6 +2485,38 @@ mod tests {
             recipient
         );
         assert!(!state.runs.iter().any(Run::active));
+    }
+    #[test]
+    fn opening_drops_only_conversations_without_content() {
+        let f = fixture();
+        let s = &f.core.store;
+        let chat = |change: &dyn Fn(&mut Conversation)| {
+            let mut c = Conversation::new();
+            change(&mut c);
+            s.save_chat(&c).unwrap();
+            c.id
+        };
+        chat(&|_| {});
+        chat(&|c| { c.draft = " \n".into(); c.model = "fixed".into(); c.workspace.project = id(); });
+        let written = chat(&|_| {});
+        let origin = chat(&|_| {});
+        let kept = [
+            chat(&|c| c.draft = "Rascunho".into()),
+            chat(&|c| c.draft_media = vec![id()]),
+            chat(&|c| c.title = "Nome escolhido".into()),
+            chat(&|c| c.workspace.pins = vec![id()]),
+            chat(&|c| c.workspace.task = id()),
+            written.clone(),
+            origin.clone(),
+        ];
+        s.save_message(&Message {
+            id: id(), conversation_id: written, role: "user".into(), text: "Oi".into(), created_at: now(),
+            run_id: None, media_ids: vec![], speech: None, video: None, google_flow: None,
+        }).unwrap();
+        s.put_entry(&Entry { id: id(), kind: "proposal".into(), origin, ..Entry::default() }).unwrap();
+        s.drop_blank_chats().unwrap();
+        let left: HashSet<String> = s.state().unwrap().conversations.into_iter().map(|c| c.id).collect();
+        assert_eq!(left, kept.into_iter().collect());
     }
     #[test]
     fn persistence_rolls_back_failed_turn_creation_and_cascades_delete() {
