@@ -15,6 +15,38 @@ fn client(seconds: u64) -> Result<reqwest::Client, String> {
         .build()
         .map_err(|_| OFFLINE.into())
 }
+pub const CLOSED: &str = "Ollama fechado. O IAMaster abre quando você usar um modelo local.";
+/// Aplicativo do Ollama no local de instalação padrão. `ollama serve` ignoraria a pasta definida nele.
+fn app() -> Option<PathBuf> {
+    let path = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Programs/Ollama/ollama app.exe");
+    path.is_file().then_some(path)
+}
+pub fn installed() -> bool { app().is_some() }
+/// Abre o Ollama em segundo plano, só quando um modelo local vai ser usado. Não o fecha depois.
+async fn wake() -> Result<(), String> {
+    static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = OPENING.lock().await;
+    open(BASE, app(), Duration::from_secs(30)).await
+}
+async fn open(base: &str, app: Option<PathBuf>, wait: Duration) -> Result<(), String> {
+    let client = client(4)?;
+    let ready = || async { client.get(format!("{base}/version")).send().await.is_ok_and(|r| r.status().is_success()) };
+    if ready().await { return Ok(()); }
+    let app = app.ok_or("Ollama não encontrado. Instale ou abra o Ollama e tente novamente.")?;
+    std::process::Command::new(app)
+        .arg("hidden")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|_| "Não foi possível abrir o Ollama. Abra pelo menu Iniciar e tente novamente.")?;
+    let limit = tokio::time::Instant::now() + wait;
+    while tokio::time::Instant::now() < limit {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if ready().await { return Ok(()); }
+    }
+    Err("O Ollama não ficou pronto a tempo. Confira o ícone dele perto do relógio e tente novamente.".into())
+}
 fn local(v: &Value) -> bool {
     v["remote_model"].is_null()
         && v["remote_host"].is_null()
@@ -155,6 +187,7 @@ pub async fn pull(model: &str, progress: impl Fn(String)) -> Result<(), String> 
     if !allowed(model) {
         crate::catalog::ollama_size(model.to_owned()).await?;
     }
+    wake().await?;
     stream("pull", json!({"model":model,"stream":true}), 14400, |v| {
         let status = v["status"].as_str().unwrap_or_default();
         if let Some(total) = v["total"].as_u64().filter(|t| *t > 0) {
@@ -255,6 +288,7 @@ fn conversation(turn: &Turn, use_tools: bool) -> Result<Vec<Value>, String> {
 }
 pub async fn chat(turn: Turn) -> Result<(), String> {
     let run = async {
+        wake().await?;
         if !refresh().await?.models.iter().any(|m| m.id == turn.model) {
             return Err("Modelo local indisponível. Atualize a conexão.".into());
         }
@@ -320,6 +354,23 @@ mod tests {
         let full = conversation(&turn, true).unwrap();
         assert_eq!(full[0], json!({"role":"system","content":"PC"}));
         assert_eq!(full[1..], plain[..]);
+    }
+    #[tokio::test]
+    async fn opens_only_when_closed_and_explains_failures() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut socket, _) = listener.accept().unwrap();
+            let _ = socket.read(&mut [0; 1024]);
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+        });
+        // Já aberto: não procura nem executa o aplicativo.
+        assert!(open(&base, None, Duration::ZERO).await.is_ok());
+        server.join().unwrap();
+        assert!(open(&base, None, Duration::ZERO).await.unwrap_err().contains("não encontrado"));
+        let missing = Some(PathBuf::from("Z:/nao-existe/ollama app.exe"));
+        assert!(open(&base, missing, Duration::ZERO).await.unwrap_err().contains("menu Iniciar"));
     }
     #[test]
     fn skip_remote() {

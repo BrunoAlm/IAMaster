@@ -838,7 +838,9 @@ function App() {
                               ? run.localImage
                                 ? 'Gerando imagem neste PC…'
                                 : a?.provider === 'ollama' && !run.reportedModel
-                                  ? 'Carregando o modelo local. A primeira resposta pode demorar alguns minutos.'
+                                  ? a.problem
+                                    ? 'Abrindo o Ollama… A primeira resposta pode demorar alguns minutos.'
+                                    : 'Carregando o modelo local. A primeira resposta pode demorar alguns minutos.'
                                   : 'Pensando…'
                               : 'Sem resposta textual.'}
                         </span>
