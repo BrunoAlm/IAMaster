@@ -19,6 +19,8 @@ use tokio_util::sync::CancellationToken;
 mod relay;
 #[path = "harness.rs"]
 mod harness;
+#[path = "video.rs"]
+mod video;
 
 pub enum Event {
     Command(Command, oneshot::Sender<Value>),
@@ -37,6 +39,8 @@ pub enum Event {
     ReadMedia { id: String, thumbnail: bool, reply: oneshot::Sender<Result<Vec<u8>, String>> },
     JobProgress(String, u64, Option<u64>),
     JobFinished(String, Result<JobOutput, String>),
+    Video(String, video::VideoEvent),
+    VideoFile(String, oneshot::Sender<Result<PathBuf, String>>),
     Stop,
 }
 pub enum JobOutput {
@@ -65,6 +69,11 @@ impl Handle {
         let (reply, result) = oneshot::channel();
         self.tx.send(Event::ReadMedia { id, thumbnail, reply }).await.map_err(|_| "Núcleo local encerrado.")?;
         result.await.map_err(|_| "Não foi possível ler a mídia local.".to_string())?
+    }
+    pub async fn video_file(&self, id: String) -> Result<PathBuf, String> {
+        let (reply, result) = oneshot::channel();
+        self.tx.send(Event::VideoFile(id, reply)).await.map_err(|_| "Núcleo local encerrado.")?;
+        result.await.map_err(|_| "Não foi possível ler o vídeo.".to_string())?
     }
     pub async fn command(&self, command: Command) -> Value {
         let (tx, rx) = oneshot::channel();
@@ -119,8 +128,9 @@ pub struct Core {
     held: VecDeque<String>,
     voice_speech: (f32, String),
     diagnostics: Option<Diagnostics>,
+    videos: PathBuf,
 }
-pub fn start(root: PathBuf, notify: impl Fn() + Send + Sync + 'static) -> Result<Handle, String> {
+pub fn start(root: PathBuf, videos: PathBuf, notify: impl Fn() + Send + Sync + 'static) -> Result<Handle, String> {
     std::fs::create_dir_all(&root)
         .map_err(|_| "Não foi possível preparar o diretório de dados.")?;
     let (tx, mut rx) = mpsc::channel(128);
@@ -135,7 +145,7 @@ pub fn start(root: PathBuf, notify: impl Fn() + Send + Sync + 'static) -> Result
         let media = match MediaStore::new(&root) { Ok(media) => media, Err(error) => { let _ = ready_tx.send(Err(error)); return; } };
         let mut core = Core { store, root, tx: actor_tx, runtime, notify: Arc::new(notify), scheduler: Scheduler::default(),
             clients: HashMap::new(), pending: VecDeque::new(), active: HashMap::new(), refreshing: HashSet::new(), logging_out: HashSet::new(), login: None, media, media_jobs: HashMap::new(), preview_speech: None, media_pins: HashMap::new(),
-            voice: None, held: VecDeque::new(), voice_speech: (1.0, "faber-pt-BR".into()), diagnostics: None };
+            voice: None, held: VecDeque::new(), voice_speech: (1.0, "faber-pt-BR".into()), diagnostics: None, videos };
         let _ = ready_tx.send(Ok(()));
         let lock_tx = core.tx.clone();
         // Locking Windows ends a voice session. Polling avoids a hidden message window; no state is changed here.
@@ -151,12 +161,16 @@ pub fn start(root: PathBuf, notify: impl Fn() + Send + Sync + 'static) -> Result
             }
         });
         if let Ok(state) = core.store.state() { for a in state.accounts { core.refresh(&a.id); } }
+        let _ = core.resume_videos();
         while let Some(event) = rx.blocking_recv() {
             if matches!(event, Event::Stop) { break; }
             let notify = !matches!(&event, Event::Command(Command::State, _));
             if let Event::ReadMedia { id, thumbnail, reply } = event {
                 let result = valid_id(&id).and_then(|_| core.store.media(&id)).and_then(|asset| core.media.read(&asset, thumbnail));
                 let _ = reply.send(result);
+                continue;
+            } else if let Event::VideoFile(id, reply) = event {
+                let _ = reply.send(core.video_file(&id));
                 continue;
             } else if let Event::ImportVoice { session, conversation, speech_end_at, review, bytes, reply } = event {
                 let result = core.import_voice(&session, &conversation, speech_end_at, review, &bytes).and_then(|id| core.snapshot().map(|s| json!({"ok":true,"state":s,"createdId":id})));
@@ -612,6 +626,10 @@ impl Core {
                     self.put_voice(session)?;
                 }
             }
+            Command::CreateVideo { id, prompt } => created = Some(self.create_video(&id, &prompt)?),
+            Command::PriceVideo { id, model, options } => self.price_video(&id, Some((model, options)))?,
+            Command::GenerateVideo { id, cost } => self.generate_video(&id, cost)?,
+            Command::CheckVideo { id } => self.check_video(&id)?,
             Command::Diagnostics => {
                 let find = |provider: Provider| crate::providers::process::executable(&provider).ok().map(|p| p.display().to_string());
                 let engines = engines::statuses(&self.root);
@@ -666,7 +684,7 @@ impl Core {
         };
         let message = |role: &str, text: String, created_at: i64| Message {
             id: id(), conversation_id: c.id.clone(), role: role.into(), text, created_at,
-            run_id: Some(run.id.clone()), media_ids: vec![], speech: None,
+            run_id: Some(run.id.clone()), media_ids: vec![], speech: None, video: None,
         };
         let user = message("user", prompt, at);
         let answer = message("assistant", String::new(), at + 1);
@@ -789,7 +807,7 @@ impl Core {
             text: user_text,
             created_at: at,
             run_id: Some(run.id.clone()),
-            media_ids, speech: None,
+            media_ids, speech: None, video: None,
         };
         let answer = Message {
             id: id(),
@@ -798,7 +816,7 @@ impl Core {
             text: String::new(),
             created_at: at + 1,
             run_id: Some(run.id.clone()),
-            media_ids: vec![], speech: None,
+            media_ids: vec![], speech: None, video: None,
         };
         if from_draft {
             c.draft.clear();
@@ -1239,6 +1257,7 @@ impl Core {
                         };
                         a.item.answer.text = format!("{body}\n{status}").trim().to_owned();
                     }
+                    let video = !uncertain && !side && !a.item.run.generate_image && video::attach(&mut a.item.answer);
                     self.store.transaction(|| {
                         if let Some(path) = created {
                             let mut chat = self.store.conversation(&a.item.run.conversation_id)?;
@@ -1263,6 +1282,7 @@ impl Core {
                         }
                         Ok(())
                     })?;
+                    if video { self.price_video(&a.item.answer.id, None)?; }
                     self.scheduler.release(&run);
                     // Atualiza a conexão exibida quando o serviço local não respondeu.
                     if side && a.item.run.status == "failed" { self.refresh(&a.account.id); }
@@ -1279,6 +1299,7 @@ impl Core {
                 if let Some((job, cancel)) = self.media_jobs.get_mut(&id) { if !cancel.is_cancelled() { job.status = "running".into(); job.completed_bytes = completed; job.total_bytes = total; } }
             }
             Event::JobFinished(id, result) => self.finish_media_job(&id, result)?,
+            Event::Video(id, event) => self.video_event(&id, event)?,
             _ => {}
         }
         Ok(())
@@ -1824,7 +1845,7 @@ mod tests {
             logging_out: HashSet::new(),
             login: None,
             media: MediaStore::new(dir.path()).unwrap(), media_jobs: HashMap::new(), preview_speech: None, media_pins: HashMap::new(),
-            voice: None, held: VecDeque::new(), voice_speech: (1.0, "faber-pt-BR".into()), diagnostics: None,
+            voice: None, held: VecDeque::new(), voice_speech: (1.0, "faber-pt-BR".into()), diagnostics: None, videos: dir.path().join("videos"),
         };
         Fixture {
             core,
@@ -1896,7 +1917,7 @@ mod tests {
         let state=core.store.state().unwrap();
         let mut c=Conversation::new();
         c.workspace.project=book.clone();
-        let user=Message{id:id(),conversation_id:c.id.clone(),role:"user".into(),text:"Quem é a guardiã?".into(),created_at:now(),run_id:None,media_ids:vec![],speech:None};
+        let user=Message{id:id(),conversation_id:c.id.clone(),role:"user".into(),text:"Quem é a guardiã?".into(),created_at:now(),run_id:None,media_ids:vec![],speech:None, video: None};
         let (log,prompt,_)=f._runtime.block_on(harness::prepare(&state,&c,&user,false).unwrap().render());
         assert!(prompt.contains("floresta")&&log.sources.contains(&custom)&&!log.sources.contains(&global)&&log.skipped.contains(&secret));
         assert!(harness::prepare(&state,&c,&user,true).unwrap().log.local_only);
@@ -2392,7 +2413,7 @@ mod tests {
             text: "Partial saved".into(),
             created_at: now(),
             run_id: Some(run.id),
-            media_ids: vec![], speech: None,
+            media_ids: vec![], speech: None, video: None,
         };
         s.save_message(&m).unwrap();
         drop(s);
@@ -2426,7 +2447,7 @@ mod tests {
             text: "fixture".into(),
             created_at: now(),
             run_id: None,
-            media_ids: vec![], speech: None,
+            media_ids: vec![], speech: None, video: None,
         };
         s.save_message(&m).unwrap();
         s.delete_chat(&c.id).unwrap();
@@ -2835,7 +2856,7 @@ mod tests {
         assert!(f.core.command(Command::VoiceStart { id: c.id.clone(), speed: 1.0, voice: "faber-pt-BR".into() }).is_err());
         f.core.command(Command::Brainstorm { id: c.id.clone(), enabled: true }).unwrap();
         assert!(f.core.store.conversation(&c.id).unwrap().brainstorm);
-        let user = Message { id: id(), conversation_id: c.id.clone(), role: "user".into(), text: "Ideia".into(), created_at: now(), run_id: None, media_ids: vec![], speech: None };
+        let user = Message { id: id(), conversation_id: c.id.clone(), role: "user".into(), text: "Ideia".into(), created_at: now(), run_id: None, media_ids: vec![], speech: None, video: None };
         let parts = f.core.turn_parts(&user, &[], false, true).unwrap();
         assert!(matches!(&parts[0], crate::providers::TurnPart::Text(t) if t == voice::BRAINSTORM_STYLE));
         assert!(matches!(&parts[1], crate::providers::TurnPart::Text(t) if t == "Ideia"));
@@ -2843,5 +2864,75 @@ mod tests {
         let _ = voice_session(&mut f.core, &c);
         assert!(f.core.command(Command::VoiceStart { id: other.id.clone(), speed: 1.0, voice: "faber-pt-BR".into() }).is_err());
         assert!(f.core.command(Command::VoiceStop { id: id(), reason: "../../x".into() }).is_err());
+    }
+
+    #[test]
+    fn video_spends_only_on_one_confirmed_click() {
+        use super::video::VideoEvent::*;
+        use crate::higgsfield::{args, Fail, Stop};
+        let mut f = fixture();
+        let core = &mut f.core;
+        let c = Conversation::new();
+        core.store.save_chat(&c).unwrap();
+        core.create_video(&c.id, "uma praia\n\nao amanhecer").unwrap();
+        let card = |core: &Core| { let m = core.store.state().unwrap().messages.into_iter().find(|m| m.video.is_some()).unwrap(); (m.id, *m.video.unwrap()) };
+        let (id, first) = card(core);
+        assert_eq!((first.status.as_str(), first.prompt.as_str()), ("pricing", "uma praia ao amanhecer"));
+        assert!(core.generate_video(&id, 7.5).is_err());
+        let old = args(&first).unwrap();
+        // Outra opção: o preço da anterior chega atrasado e é ignorado.
+        core.price_video(&id, Some(("veo3_1".into(), Default::default()))).unwrap();
+        core.video_event(&id, Priced(old, Ok(7.5))).unwrap();
+        assert_eq!(card(core).1.cost, None);
+        let new = args(&card(core).1).unwrap();
+        core.video_event(&id, Priced(new.clone(), Ok(15.0))).unwrap();
+        assert!(core.generate_video(&id, 7.5).is_err());
+        core.generate_video(&id, 15.0).unwrap();
+        assert_eq!(card(core).1.status, "sending");
+        assert!(core.generate_video(&id, 15.0).is_err());
+        assert!(core.price_video(&id, None).is_err());
+        // Fechou durante o envio: fica em dúvida e só pode ser conferido.
+        core.resume_videos().unwrap();
+        assert_eq!(card(core).1.status, "uncertain");
+        assert!(core.generate_video(&id, 15.0).is_err() && core.price_video(&id, None).is_err());
+        core.check_video(&id).unwrap();
+        core.video_event(&id, Found(Err(Fail { text: "x".into(), needs: None, unsure: true }))).unwrap();
+        assert_eq!(card(core).1.status, "uncertain");
+        core.check_video(&id).unwrap();
+        core.video_event(&id, Found(Ok(Some("job-1".into())))).unwrap();
+        assert_eq!((card(core).1.status.as_str(), card(core).1.job.as_deref()), ("generating", Some("job-1")));
+        // Fechou durante a geração: retoma o mesmo pedido.
+        core.video_event(&id, Finished(Err(Stop::Later("demorou".into())))).unwrap();
+        core.resume_videos().unwrap();
+        assert_eq!((card(core).1.status.as_str(), card(core).1.error), ("generating", None));
+        assert!(core.generate_video(&id, 15.0).is_err());
+        core.video_event(&id, Finished(Err(Stop::Failed("falhou".into())))).unwrap();
+        // Nova tentativa só depois da falha confirmada, com preço novo e outro clique.
+        core.price_video(&id, None).unwrap();
+        assert_eq!((card(core).1.cost, card(core).1.job, card(core).1.past), (None, None, vec!["job-1".to_string()]));
+        core.video_event(&id, Priced(new, Ok(15.0))).unwrap();
+        core.generate_video(&id, 15.0).unwrap();
+        core.video_event(&id, Sent(Ok(crate::higgsfield::Sent::PriceChanged(20.0)))).unwrap();
+        assert_eq!((card(core).1.status.as_str(), card(core).1.cost), ("ready", Some(20.0)));
+        core.generate_video(&id, 20.0).unwrap();
+        core.video_event(&id, Sent(Ok(crate::higgsfield::Sent::Jobs(vec!["job-2".into()])))).unwrap();
+        assert!(core.video_file(&id).is_err());
+        core.video_event(&id, Finished(Ok("C:\\v\\job-2.mp4".into()))).unwrap();
+        assert_eq!(core.video_file(&id).unwrap(), PathBuf::from("C:\\v\\job-2.mp4"));
+        core.video_event("sumiu", Finished(Err(Stop::Later("x".into())))).unwrap();
+    }
+
+    #[test]
+    fn proposed_video_becomes_a_card() {
+        let answer = |text: &str| Message { id: id(), conversation_id: id(), role: "assistant".into(), text: text.into(), created_at: 1, run_id: None, media_ids: vec![], speech: None, video: None };
+        let mut m = answer("Preparei a cena.\n[[higgsfield:{\"pedido\":\"Praia\",\"modelo\":\"veo3_1\"}]]\n");
+        assert!(video::attach(&mut m));
+        assert_eq!((m.text.as_str(), m.video.unwrap().model.as_str()), ("Preparei a cena.", "veo3_1"));
+        for bad in ["[[higgsfield:{\"pedido\":\"Praia\",\"modelo\":\"outro\"}]]", "[[higgsfield:oi", "[[higgsfield:{\"pedido\":\"\"}]]"] {
+            let mut m = answer(bad);
+            assert!(!video::attach(&mut m) && m.video.is_none() && !m.text.contains("[["));
+        }
+        let mut m = answer("Use [[higgsfield:...]] assim.\nFim.");
+        assert!(!video::attach(&mut m) && m.text.ends_with("Fim."));
     }
 }

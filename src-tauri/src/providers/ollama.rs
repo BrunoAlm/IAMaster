@@ -368,7 +368,7 @@ mod tests {
         let (updates, _rx) = mpsc::channel(1);
         let history = |role: &str, text: &str| Message {
             id: "m".into(), conversation_id: "c".into(), role: role.into(), text: text.into(), created_at: 0,
-            run_id: None, media_ids: vec![], speech: None,
+            run_id: None, media_ids: vec![], speech: None, video: None,
         };
         let turn = Turn {
             model: "x".into(), generate_image: false, image: None, web: false, binding: None, updates, cancel: Default::default(),

@@ -120,6 +120,28 @@ export interface Message {
   runId: string | null;
   mediaIds?: string[];
   speech?: SpeechOutput | null;
+  video?: VideoRequest | null;
+}
+export interface VideoRequest {
+  prompt: string;
+  model: string;
+  options: Record<string, string>;
+  status:
+    | 'ready'
+    | 'pricing'
+    | 'sending'
+    | 'uncertain'
+    | 'checking'
+    | 'missing'
+    | 'generating'
+    | 'completed'
+    | 'failed';
+  cost: number | null;
+  job: string | null;
+  file: string | null;
+  error: string | null;
+  note: string | null;
+  needs: 'install' | 'login' | null;
 }
 export interface Run {
   context?: {
@@ -324,6 +346,10 @@ export type Command =
   | { type: 'voice.stop'; id: string; reason: VoiceStopReason }
   | { type: 'voice.interrupt'; id: string; audioStoppedAt: number | null }
   | { type: 'voice.played'; id: string; turnId: string; index: number }
+  | { type: 'video.create'; id: string; prompt: string }
+  | { type: 'video.price'; id: string; model: string; options: Record<string, string> }
+  | { type: 'video.generate'; id: string; cost: number }
+  | { type: 'video.check'; id: string }
   | { type: 'diagnostics' };
 export type MediaCommand =
   | { type: 'media.attach' | 'media.detach'; id: string; mediaId: string }

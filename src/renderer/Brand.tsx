@@ -2,30 +2,38 @@
 import type { ComponentProps } from 'react';
 import type { Provider } from '../shared/contracts';
 import { brandOf, type Brand } from '../shared/brand';
+import bytedance from './brands/bytedance.svg';
 import claude from './brands/claude.svg';
 import codex from './brands/codex.svg';
 import comfyui from './brands/comfyui.svg';
 import deepseek from './brands/deepseek.svg';
 import gemma from './brands/gemma.svg';
+import google from './brands/google.svg';
+import higgsfield from './brands/higgsfield.png';
+import kling from './brands/kling.svg';
 import meta from './brands/meta.svg';
 import mistral from './brands/mistral.svg';
 import ollama from './brands/ollama.svg';
 import qwen from './brands/qwen.svg';
 
 const icons: Record<Brand, string> = {
+  bytedance,
   claude,
   codex,
   comfyui,
   deepseek,
   gemma,
+  google,
+  higgsfield,
+  kling,
   meta,
   mistral,
   ollama,
   qwen,
 };
 /** Decorativo: o nome sempre aparece ao lado. */
-export function BrandIcon({ provider, model }: { provider: Provider; model?: string }) {
-  const brand = brandOf(provider, model);
+export function BrandIcon(props: { provider: Provider; model?: string } | { brand: Brand }) {
+  const brand = 'brand' in props ? props.brand : brandOf(props.provider, props.model);
   // O logo do Ollama tem uma cor só e acompanha a cor do texto.
   return brand === 'ollama' ? (
     <i className="brand-icon" aria-hidden="true" style={{ maskImage: `url("${icons.ollama}")` }} />
@@ -39,6 +47,7 @@ export interface BrandOption {
   label: string;
   provider?: Provider;
   model?: string;
+  brand?: Brand;
   disabled?: boolean;
 }
 /** Seletor nativo com ícone + nome. Teclado, busca por digitação e leitor de tela são do navegador. */
@@ -55,6 +64,7 @@ export function BrandSelect({
 } & Omit<ComponentProps<'select'>, 'value' | 'onChange' | 'children'>) {
   const row = (o?: BrandOption) => (
     <>
+      {o?.brand && <BrandIcon brand={o.brand} />}
       {o?.provider && <BrandIcon provider={o.provider} model={o.model} />}
       <span>{o?.label}</span>
     </>

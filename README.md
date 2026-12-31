@@ -45,6 +45,15 @@ O filtro **Sem censura** agrupa modelos de texto, imagem e áudio segundo a desc
 
 Para modelos já instalados, basta verificar a conexão e selecionar **Ollama · Local** na conversa. O conector usa a porta local 11434, aceita texto e não requer assinatura para conversar. Modelos de embeddings ou sem suporte a chat podem aparecer na lista e falhar ao responder. Confira a licença de cada modelo antes de usá-lo.
 
+## Vídeo pelo Higgsfield
+
+Escreva a cena na mensagem e clique no botão de vídeo, ou peça ao modelo da conversa. O cartão permite escolher Kling, Seedance ou Veo e mostra o preço em créditos. Só o clique em **Gerar por N créditos** envia o pedido, uma vez.
+
+- Exige o programa oficial (`npm install -g @higgsfield/cli`), login no navegador e um plano pago do Higgsfield.
+- Trocar o modelo ou uma opção consulta o preço de novo.
+- Se a resposta se perder, o IAMaster avisa que não sabe se houve cobrança e oferece a consulta à conta. Ele não reenvia o pedido.
+- O vídeo é salvo em `Vídeos\IAMaster\Higgsfield`.
+
 ## Imagens locais com o ComfyUI
 
 O IAMaster gera imagens pelo [ComfyUI](https://comfy.org/download) aberto neste PC, sem assinatura e em qualquer conversa.

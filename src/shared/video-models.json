@@ -1,0 +1,120 @@
+[
+  {
+    "id": "kling3_0",
+    "name": "Kling 3.0",
+    "brand": "kling",
+    "fixed": {},
+    "options": [
+      {
+        "flag": "duration",
+        "label": "Duração",
+        "values": [
+          ["5", "5 segundos"],
+          ["10", "10 segundos"]
+        ]
+      },
+      {
+        "flag": "aspect_ratio",
+        "label": "Formato",
+        "values": [
+          ["16:9", "Deitado 16:9"],
+          ["9:16", "Em pé 9:16"],
+          ["1:1", "Quadrado 1:1"]
+        ]
+      },
+      {
+        "flag": "mode",
+        "label": "Qualidade",
+        "values": [
+          ["std", "Padrão"],
+          ["pro", "Pro"],
+          ["4k", "4K"]
+        ]
+      },
+      {
+        "flag": "sound",
+        "label": "Som",
+        "values": [
+          ["on", "Com som"],
+          ["off", "Sem som"]
+        ]
+      }
+    ]
+  },
+  {
+    "id": "seedance_2_5",
+    "name": "Seedance 2.5",
+    "brand": "bytedance",
+    "fixed": { "mode": "t2v" },
+    "options": [
+      {
+        "flag": "draft",
+        "label": "Versão",
+        "values": [
+          ["true", "Rascunho"],
+          ["", "Final"]
+        ]
+      },
+      {
+        "flag": "duration",
+        "label": "Duração",
+        "values": [
+          ["5", "5 segundos"],
+          ["10", "10 segundos"],
+          ["15", "15 segundos"]
+        ]
+      },
+      {
+        "flag": "aspect_ratio",
+        "label": "Formato",
+        "values": [
+          ["16:9", "Deitado 16:9"],
+          ["9:16", "Em pé 9:16"],
+          ["1:1", "Quadrado 1:1"]
+        ]
+      },
+      {
+        "flag": "resolution",
+        "label": "Qualidade",
+        "values": [
+          ["720p", "720p"],
+          ["1080p", "1080p"]
+        ]
+      }
+    ]
+  },
+  {
+    "id": "veo3_1",
+    "name": "Veo 3.1",
+    "brand": "google",
+    "fixed": {},
+    "options": [
+      {
+        "flag": "duration",
+        "label": "Duração",
+        "values": [
+          ["4", "4 segundos"],
+          ["6", "6 segundos"],
+          ["8", "8 segundos"]
+        ]
+      },
+      {
+        "flag": "aspect_ratio",
+        "label": "Formato",
+        "values": [
+          ["16:9", "Deitado 16:9"],
+          ["9:16", "Em pé 9:16"]
+        ]
+      },
+      {
+        "flag": "quality",
+        "label": "Qualidade",
+        "values": [
+          ["basic", "Básica"],
+          ["high", "Alta"],
+          ["ultra", "Máxima"]
+        ]
+      }
+    ]
+  }
+]
