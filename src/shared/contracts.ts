@@ -109,6 +109,7 @@ export interface Conversation {
   autoRead?: boolean;
   brainstorm?: boolean;
   localHelp?: boolean;
+  flow?: Flow | null;
 }
 export type RunStatus = 'queued' | 'running' | 'completed' | 'cancelled' | 'failed' | 'interrupted';
 export interface Message {
@@ -120,6 +121,27 @@ export interface Message {
   runId: string | null;
   mediaIds?: string[];
   speech?: SpeechOutput | null;
+}
+export type FlowRole = 'create' | 'execute' | 'review';
+export interface NewFlowStep {
+  accountId: string;
+  model: string;
+  role: FlowRole;
+  task: string;
+}
+export interface NewFlow {
+  goal: string;
+  folder: string;
+  limit: number;
+  steps: NewFlowStep[];
+}
+export interface Flow extends NewFlow {
+  steps: (NewFlowStep & { identity: string | null; run: string | null; answer: string | null })[];
+  corrections: number;
+  at: number;
+  status: 'running' | 'done' | 'stopped' | 'cancelled' | 'interrupted';
+  notice: string | null;
+  problems: string[];
 }
 export interface Run {
   context?: {
@@ -143,6 +165,7 @@ export interface Run {
   generateImage?: boolean;
   localImage?: boolean;
   localHelper?: boolean;
+  step?: boolean;
   imageStatus?: 'waiting' | 'generating' | 'received' | 'failed' | null;
 }
 export interface State {
@@ -318,6 +341,9 @@ export type Command =
   | { type: 'send'; input: SendRequest }
   | { type: 'cancel'; id: string }
   | { type: 'conversation.localHelp'; id: string; enabled: boolean }
+  | { type: 'flow.start'; id: string; flow: NewFlow }
+  | { type: 'flow.resume'; id: string; accept: boolean }
+  | { type: 'flow.close'; id: string }
   | { type: 'conversation.brainstorm'; id: string; enabled: boolean }
   | { type: 'voice.start'; id: string; speed: number; voice: string }
   | { type: 'voice.pause' | 'voice.resume'; id: string }

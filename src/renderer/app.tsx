@@ -11,6 +11,7 @@ import type {
   Conversation,
   DesktopAPI,
   MediaCommand,
+  NewFlow,
   Reply,
   State,
 } from '../shared/contracts';
@@ -19,6 +20,8 @@ import './style.css';
 import { applyTheme } from './theme';
 import { DialogHeader, ThemeSetting, Status } from './Controls';
 import { ModelFolder } from './ModelFolder';
+import { StepsEditor, StepsStatus } from './Steps';
+import { readableMark, splitSteps } from '../shared/steps';
 import { desktop, mediaCommand } from './desktop';
 import {
   importImages,
@@ -216,7 +219,7 @@ function App() {
   const [search, setSearch] = useState('');
   const [notice, setNotice] = useState('');
   const [dialog, setDialog] = useState<
-    'connect' | 'settings' | 'rename' | 'models' | 'accounts' | 'relay' | 'images' | null
+    'connect' | 'settings' | 'rename' | 'models' | 'accounts' | 'relay' | 'images' | 'steps' | null
   >(null);
   const [renameTitle, setRenameTitle] = useState('');
   const [sidebarWidth, setSidebarWidth] = useState(274);
@@ -273,6 +276,10 @@ function App() {
     (r) => r.conversationId === selected && ['running', 'queued'].includes(r.status),
   );
   const draft = chat ? (drafts[chat.id] ?? chat.draft) : (drafts.unsaved ?? '');
+  const suggested = useMemo(
+    () => splitSteps(draft, state.accounts, chat),
+    [draft, state.accounts, chat?.accountId, chat?.model],
+  );
   useEffect(() => {
     if (!chat) {
       const saved = sessionStorage.getItem('iamaster.unsaved');
@@ -396,6 +403,25 @@ function App() {
     if (id) {
       const r = await command({ type: 'send', input: { conversationId: id, text, localModel } });
       if (r.ok && text === draft) setDrafts((old) => ({ ...old, [chat?.id ?? 'unsaved']: '' }));
+      setSelected(id);
+    }
+    setWorking(false);
+  }
+  async function runSteps(flow: NewFlow) {
+    if (currentRun || working) return;
+    setWorking(true);
+    setNotice('');
+    let id = chat?.id;
+    if (!id) {
+      const created = await command({ type: 'conversation.create' });
+      if (created.ok) id = created.createdId;
+    }
+    if (id) {
+      const r = await command({ type: 'flow.start', id, flow });
+      if (r.ok) {
+        setDrafts((old) => ({ ...old, [chat?.id ?? 'unsaved']: '' }));
+        setDialog(null);
+      }
       setSelected(id);
     }
     setWorking(false);
@@ -776,7 +802,9 @@ function App() {
                     <div className="message-body">
                       {m.role === 'assistant' && (
                         <div className="message-meta">
-                          <strong>{a ? names[a.provider] : 'Assistente'}</strong>
+                          <strong>
+                            {a ? (run?.step ? a.name : names[a.provider]) : 'Assistente'}
+                          </strong>
                           <span title={a?.name}>
                             {run?.reportedModel ??
                               (run?.model ? run.model + ' (não confirmado)' : '')}
@@ -827,7 +855,9 @@ function App() {
                           text={
                             m.role === 'user'
                               ? userQuestion(m.text)
-                              : m.text.replace(/(?:^|\n)\[\[criar-pasta:[^\n]*$/, '')
+                              : run?.step
+                                ? readableMark(m.text)
+                                : m.text.replace(/(?:^|\n)\[\[criar-pasta:[^\n]*$/, '')
                           }
                         />
                       ) : (
@@ -902,6 +932,7 @@ function App() {
                           {run?.error && <span className="run-error">{run.error}</span>}
                           {run &&
                             !run.localImage &&
+                            !run.step &&
                             !['queued', 'running'].includes(run.status) && (
                               <LocalSend
                                 models={localModelIds}
@@ -927,24 +958,30 @@ function App() {
                               Continuar com {chat.model}
                             </button>
                           )}
-                          {run && ['failed', 'cancelled', 'interrupted'].includes(run.status) && (
-                            <button
-                              disabled={!!currentRun}
-                              onClick={() => {
-                                const original = state.messages.find(
-                                  (msg) => msg.runId === run.id && msg.role === 'user',
-                                );
-                                if (original) {
-                                  editDraft(original.text);
-                                  if (chat)
-                                    for (const mediaId of original.mediaIds ?? [])
-                                      void command({ type: 'media.attach', id: chat.id, mediaId });
-                                }
-                              }}
-                            >
-                              Preparar nova tentativa
-                            </button>
-                          )}
+                          {run &&
+                            !run.step &&
+                            ['failed', 'cancelled', 'interrupted'].includes(run.status) && (
+                              <button
+                                disabled={!!currentRun}
+                                onClick={() => {
+                                  const original = state.messages.find(
+                                    (msg) => msg.runId === run.id && msg.role === 'user',
+                                  );
+                                  if (original) {
+                                    editDraft(original.text);
+                                    if (chat)
+                                      for (const mediaId of original.mediaIds ?? [])
+                                        void command({
+                                          type: 'media.attach',
+                                          id: chat.id,
+                                          mediaId,
+                                        });
+                                  }
+                                }}
+                              >
+                                Preparar nova tentativa
+                              </button>
+                            )}
                         </div>
                       )}
                       {m.role === 'assistant' &&
@@ -1001,6 +1038,16 @@ function App() {
           )}
         </div>
         <div className="composer-area">
+          {chat?.flow && (
+            <StepsStatus
+              flow={chat.flow}
+              accounts={state.accounts}
+              busy={!!currentRun || working}
+              stop={() => currentRun && void command({ type: 'cancel', id: currentRun.id })}
+              resume={(accept) => void command({ type: 'flow.resume', id: chat.id, accept })}
+              close={() => void command({ type: 'flow.close', id: chat.id })}
+            />
+          )}
           <div className="composer">
             <VoiceConversation
               chat={chat}
@@ -1118,6 +1165,16 @@ function App() {
               )}
             </div>
           </div>
+          {suggested.length > 1 && !currentRun && (
+            <button
+              className="outline-button steps-offer"
+              disabled={working || capturing || voiceActive}
+              title="Cada modelo citado faz uma parte. Você confere tudo antes de executar."
+              onClick={() => setDialog('steps')}
+            >
+              <ListChecks /> Dividir em etapas
+            </button>
+          )}
           {opener && !draft && (
             <div className="suggestions">
               {shortcuts.map(({ Icon, label, text }) => (
@@ -1166,6 +1223,7 @@ function App() {
                 models: { title: 'Escolher modelo', icon: Sparkles },
                 relay: { title: 'Troca automática nesta conversa', icon: Settings2 },
                 images: { title: 'Imagem local', icon: Brush },
+                steps: { title: 'Dividir em etapas', icon: ListChecks },
               }[dialog]}
             />
             {notice && (
@@ -1209,6 +1267,14 @@ function App() {
                   )}
                 </>
               )
+            ) : dialog === 'steps' ? (
+              <StepsEditor
+                goal={draft}
+                steps={suggested}
+                accounts={state.accounts}
+                busy={!!currentRun || working}
+                run={(flow) => void runSteps(flow)}
+              />
             ) : dialog === 'images' ? (
               <LocalImages account={comfy} command={command} />
             ) : dialog === 'models' ? (

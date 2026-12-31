@@ -163,7 +163,37 @@ pub struct Conversation {
     /// Permite que o modelo principal delegue partes ao Ollama deste PC.
     #[serde(default = "enabled")]
     pub local_help: bool,
+    /// Etapas montadas pelo usuário nesta conversa.
+    #[serde(default)]
+    pub flow: Option<Flow>,
 }
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Flow {
+    pub goal: String, pub folder: String, pub steps: Vec<FlowStep>,
+    /// Correções permitidas e já usadas.
+    pub limit: u8, pub corrections: u8,
+    pub at: usize,
+    /// running | done | stopped | cancelled | interrupted
+    pub status: String,
+    pub notice: Option<String>,
+    pub problems: Vec<String>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowStep {
+    pub account_id: String, pub identity: Option<String>, pub model: String,
+    /// create | execute | review
+    pub role: String, pub task: String,
+    /// Última execução e última execução concluída.
+    pub run: Option<String>, pub answer: Option<String>,
+}
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewFlow { pub goal: String, pub folder: String, pub limit: u8, pub steps: Vec<NewFlowStep> }
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewFlowStep { pub account_id: String, pub model: String, pub role: String, pub task: String }
 fn enabled() -> bool { true }
 impl Conversation {
     pub fn new() -> Self {
@@ -183,6 +213,7 @@ impl Conversation {
             brainstorm: false,
             last_folder: None,
             local_help: true,
+            flow: None,
         }
     }
 }
@@ -229,6 +260,9 @@ pub struct Run {
     /// Enviada pelo usuário direto ao Ollama, sem passar pelo modelo da conversa.
     #[serde(default)]
     pub local_helper: bool,
+    /// Etapa de um fluxo. Não altera a sessão, a conta nem o modelo da conversa.
+    #[serde(default)]
+    pub step: bool,
 }
 impl Run {
     pub fn active(&self) -> bool {
@@ -426,6 +460,12 @@ pub enum Command {
     CancelMediaJob { id: String },
     #[serde(rename = "conversation.localHelp")]
     LocalHelp { id: String, enabled: bool },
+    #[serde(rename = "flow.start")]
+    FlowStart { id: String, flow: NewFlow },
+    #[serde(rename = "flow.resume")]
+    FlowResume { id: String, accept: bool },
+    #[serde(rename = "flow.close")]
+    FlowClose { id: String },
     #[serde(rename = "conversation.brainstorm")]
     Brainstorm { id: String, enabled: bool },
     #[serde(rename = "voice.start")]

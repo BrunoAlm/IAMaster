@@ -785,3 +785,53 @@ kbd {
 .local-send:disabled {
   opacity: 0.55;
 }
+.steps {
+  display: grid;
+  gap: var(--s3);
+}
+.steps ol,
+.steps ul {
+  display: grid;
+  gap: var(--s3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.steps ul {
+  padding-left: var(--s4);
+  list-style: disc;
+}
+.steps li > textarea {
+  width: 100%;
+  margin-top: var(--s2);
+}
+.steps-row {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.steps-row > input,
+.steps-model {
+  flex: 1;
+  min-width: 0;
+}
+.steps p {
+  margin: 0;
+}
+.steps-status {
+  margin-bottom: var(--s3);
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-size: var(--label);
+}
+.steps-status ol {
+  gap: var(--s1);
+}
+.steps-status [aria-current] {
+  font-weight: 600;
+}
+.steps-offer {
+  margin-top: var(--s2);
+}
