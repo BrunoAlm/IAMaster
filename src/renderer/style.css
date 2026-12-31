@@ -342,14 +342,18 @@ small {
 .account-title strong {
   font-size: var(--reading);
 }
-.account-rename {
+.account-title .account-rename {
+  flex-direction: row;
   display: flex;
   flex-wrap: wrap;
   gap: var(--s2);
 }
-.account-rename input {
+.account-title .account-rename input {
   flex: 1 1 140px;
   min-width: 0;
+}
+.account-title:has(.account-rename) .status-badge {
+  display: none;
 }
 .account-actions,
 .account-details,
