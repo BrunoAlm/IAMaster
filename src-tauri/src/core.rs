@@ -660,8 +660,8 @@ impl Core {
                 }
             }
             Command::CreateVideo { id, prompt } => created = Some(self.create_video(&id, &prompt)?),
-            Command::PriceVideo { id, model, options } => self.price_video(&id, Some((model, options)))?,
-            Command::GenerateVideo { id, cost } => self.generate_video(&id, cost)?,
+            Command::PriceVideo { id, model, options, space } => self.price_video(&id, Some((model, options)), space)?,
+            Command::GenerateVideo { id, cost, space } => self.generate_video(&id, cost, &space)?,
             Command::CheckVideo { id } => self.check_video(&id)?,
             Command::Diagnostics => {
                 let find = |provider: Provider| crate::providers::process::executable(&provider).ok().map(|p| p.display().to_string());
@@ -1339,7 +1339,7 @@ impl Core {
                         }
                         Ok(())
                     })?;
-                    if video { self.price_video(&a.item.answer.id, None)?; }
+                    if video { self.price_video(&a.item.answer.id, None, None)?; }
                     self.scheduler.release(&run);
                     // Atualiza a conexão exibida quando o serviço local não respondeu.
                     if side && !step && a.item.run.status == "failed" { self.refresh(&a.account.id); }
@@ -3185,7 +3185,9 @@ mod tests {
     #[test]
     fn video_spends_only_on_one_confirmed_click() {
         use super::video::VideoEvent::*;
-        use crate::higgsfield::{args, Fail, Stop};
+        use crate::higgsfield::{args, Fail, Quote, Stop};
+        let space = |id: &str| VideoSpace { id: id.into(), ..Default::default() };
+        let paid = |id: &str, cost: f64| Quote { spaces: vec![space("ws-1"), space("ws-2")], space: Some(id.into()), price: Ok(cost) };
         let mut f = fixture();
         let core = &mut f.core;
         let c = Conversation::new();
@@ -3194,23 +3196,23 @@ mod tests {
         let card = |core: &Core| { let m = core.store.state().unwrap().messages.into_iter().find(|m| m.video.is_some()).unwrap(); (m.id, *m.video.unwrap()) };
         let (id, first) = card(core);
         assert_eq!((first.status.as_str(), first.prompt.as_str()), ("pricing", "uma praia ao amanhecer"));
-        assert!(core.generate_video(&id, 7.5).is_err());
+        assert!(core.generate_video(&id, 7.5, "ws-1").is_err());
         let old = args(&first).unwrap();
         // Outra opção: o preço da anterior chega atrasado e é ignorado.
-        core.price_video(&id, Some(("veo3_1".into(), Default::default()))).unwrap();
-        core.video_event(&id, Priced(old, Ok(7.5))).unwrap();
+        core.price_video(&id, Some(("veo3_1".into(), Default::default())), None).unwrap();
+        core.video_event(&id, Priced(old, None, paid("ws-1", 7.5))).unwrap();
         assert_eq!(card(core).1.cost, None);
         let new = args(&card(core).1).unwrap();
-        core.video_event(&id, Priced(new.clone(), Ok(15.0))).unwrap();
-        assert!(core.generate_video(&id, 7.5).is_err());
-        core.generate_video(&id, 15.0).unwrap();
+        core.video_event(&id, Priced(new.clone(), None, paid("ws-1", 15.0))).unwrap();
+        assert!(core.generate_video(&id, 7.5, "ws-1").is_err());
+        core.generate_video(&id, 15.0, "ws-1").unwrap();
         assert_eq!(card(core).1.status, "sending");
-        assert!(core.generate_video(&id, 15.0).is_err());
-        assert!(core.price_video(&id, None).is_err());
+        assert!(core.generate_video(&id, 15.0, "ws-1").is_err());
+        assert!(core.price_video(&id, None, None).is_err());
         // Fechou durante o envio: fica em dúvida e só pode ser conferido.
         core.resume_videos().unwrap();
         assert_eq!(card(core).1.status, "uncertain");
-        assert!(core.generate_video(&id, 15.0).is_err() && core.price_video(&id, None).is_err());
+        assert!(core.generate_video(&id, 15.0, "ws-1").is_err() && core.price_video(&id, None, None).is_err());
         core.check_video(&id).unwrap();
         core.video_event(&id, Found(Err(Fail { text: "x".into(), needs: None, unsure: true }))).unwrap();
         assert_eq!(card(core).1.status, "uncertain");
@@ -3221,21 +3223,64 @@ mod tests {
         core.video_event(&id, Finished(Err(Stop::Later("demorou".into())))).unwrap();
         core.resume_videos().unwrap();
         assert_eq!((card(core).1.status.as_str(), card(core).1.error), ("generating", None));
-        assert!(core.generate_video(&id, 15.0).is_err());
+        assert!(core.generate_video(&id, 15.0, "ws-1").is_err());
         core.video_event(&id, Finished(Err(Stop::Failed("falhou".into())))).unwrap();
         // Nova tentativa só depois da falha confirmada, com preço novo e outro clique.
-        core.price_video(&id, None).unwrap();
+        core.price_video(&id, None, None).unwrap();
         assert_eq!((card(core).1.cost, card(core).1.job, card(core).1.past), (None, None, vec!["job-1".to_string()]));
-        core.video_event(&id, Priced(new, Ok(15.0))).unwrap();
-        core.generate_video(&id, 15.0).unwrap();
+        core.video_event(&id, Priced(new, Some("ws-1".into()), paid("ws-1", 15.0))).unwrap();
+        core.generate_video(&id, 15.0, "ws-1").unwrap();
         core.video_event(&id, Sent(Ok(crate::higgsfield::Sent::PriceChanged(20.0)))).unwrap();
         assert_eq!((card(core).1.status.as_str(), card(core).1.cost), ("ready", Some(20.0)));
-        core.generate_video(&id, 20.0).unwrap();
+        core.generate_video(&id, 20.0, "ws-1").unwrap();
         core.video_event(&id, Sent(Ok(crate::higgsfield::Sent::Jobs(vec!["job-2".into()])))).unwrap();
         assert!(core.video_file(&id).is_err());
         core.video_event(&id, Finished(Ok("C:\\v\\job-2.mp4".into()))).unwrap();
         assert_eq!(core.video_file(&id).unwrap(), PathBuf::from("C:\\v\\job-2.mp4"));
         core.video_event("sumiu", Finished(Err(Stop::Later("x".into())))).unwrap();
+    }
+
+    #[test]
+    fn video_price_belongs_to_the_space_that_pays() {
+        use super::video::VideoEvent::*;
+        use crate::higgsfield::{args, Fail, Quote, Sent as Answer};
+        let mut f = fixture();
+        let core = &mut f.core;
+        let (c, other) = (Conversation::new(), Conversation::new());
+        core.store.save_chat(&c).unwrap();
+        core.store.save_chat(&other).unwrap();
+        let card = |core: &Core, c: &Conversation| { let m = core.store.state().unwrap().messages.into_iter().find(|m| m.conversation_id == c.id && m.video.is_some()).unwrap(); (m.id, *m.video.unwrap()) };
+        let list = || ["ws-1", "ws-2"].map(|id| VideoSpace { id: id.into(), ..Default::default() }).to_vec();
+        let paid = |id: &str| Quote { spaces: list(), space: Some(id.into()), price: Ok(7.5) };
+        core.create_video(&c.id, "praia").unwrap();
+        let (id, first) = card(core, &c);
+        let a = args(&first).unwrap();
+        // Vários espaços: sem escolha não há preço nem geração, e só vale um espaço listado.
+        core.video_event(&id, Priced(a.clone(), None, Quote { spaces: list(), space: None, price: Err(Fail { text: "Escolha".into(), needs: Some("space"), unsure: false }) })).unwrap();
+        assert_eq!((card(core, &c).1.needs.as_deref(), card(core, &c).1.cost), (Some("space"), None));
+        assert!(core.generate_video(&id, 7.5, "ws-1").is_err());
+        assert!(core.price_video(&id, None, Some("ws-9".into())).is_err());
+        core.price_video(&id, None, Some("ws-1".into())).unwrap();
+        core.video_event(&id, Priced(a.clone(), Some("ws-1".into()), paid("ws-1"))).unwrap();
+        // Trocar de espaço depois do preço exige outra consulta e outro clique, mesmo com valor igual.
+        core.price_video(&id, None, Some("ws-2".into())).unwrap();
+        assert_eq!(card(core, &c).1.cost, None);
+        core.video_event(&id, Priced(a.clone(), Some("ws-1".into()), paid("ws-1"))).unwrap();
+        assert_eq!(card(core, &c).1.cost, None);
+        core.video_event(&id, Priced(a.clone(), Some("ws-2".into()), paid("ws-2"))).unwrap();
+        assert!(core.generate_video(&id, 7.5, "ws-1").is_err());
+        core.generate_video(&id, 7.5, "ws-2").unwrap();
+        core.video_event(&id, Sent(Ok(Answer::Jobs(vec!["job-1".into()])))).unwrap();
+        // O pedido em andamento não muda de espaço, nem depois de reabrir.
+        assert!(core.price_video(&id, None, Some("ws-1".into())).is_err());
+        core.resume_videos().unwrap();
+        assert_eq!(card(core, &c).1.space.as_deref(), Some("ws-2"));
+        // A escolha é lembrada no próximo cartão. Se o espaço sumiu, volta a perguntar.
+        core.create_video(&other.id, "praia").unwrap();
+        let (next, remembered) = card(core, &other);
+        assert_eq!(remembered.space.as_deref(), Some("ws-2"));
+        core.video_event(&next, Priced(a, Some("ws-2".into()), Quote { spaces: list()[..1].to_vec(), space: None, price: Err(Fail { text: "Sumiu".into(), needs: Some("space"), unsure: false }) })).unwrap();
+        assert!(card(core, &other).1.space.is_none() && core.generate_video(&next, 7.5, "ws-2").is_err());
     }
 
     #[test]

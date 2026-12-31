@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Play } from 'lucide-react';
-import type { Command, Message, Reply } from '../shared/contracts';
+import type { Command, Message, Reply, VideoSpace } from '../shared/contracts';
 import type { Brand } from '../shared/brand';
 import models from '../shared/video-models.json';
 import { BrandIcon, BrandSelect } from './Brand';
@@ -14,6 +14,15 @@ const status: Record<string, string> = {
   completed: 'Vídeo pronto',
 };
 const credits = (n: number) => `${n.toLocaleString('pt-BR')} ${n === 1 ? 'crédito' : 'créditos'}`;
+const spaceLabel = (s: VideoSpace) =>
+  [
+    s.name ?? `Espaço privado (final ${s.id.slice(-4)})`,
+    s.plan && `plano ${s.plan === 'free' ? 'gratuito' : s.plan}`,
+    s.credits != null && credits(s.credits),
+    s.selected && 'selecionado no Higgsfield',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
 /** Pedido de vídeo no Higgsfield. O preço e o envio são conferidos no núcleo, não aqui. */
 export function VideoCard({
@@ -29,6 +38,8 @@ export function VideoCard({
   const [login, setLogin] = useState('');
   const model = models.find((m) => m.id === card.model) ?? models[0];
   const open = ['ready', 'pricing', 'failed', 'missing'].includes(card.status);
+  const spaces = card.spaces ?? [];
+  const space = spaces.find((s) => s.id === card.space);
   async function act(c: Command) {
     setBusy(true);
     try {
@@ -37,8 +48,8 @@ export function VideoCard({
       setBusy(false);
     }
   }
-  const price = (next = card.model, options = card.options) =>
-    act({ type: 'video.price', id, model: next, options });
+  const price = (next = card.model, options = card.options, pays?: string) =>
+    act({ type: 'video.price', id, model: next, options, space: pays });
   async function signIn() {
     setBusy(true);
     setLogin('Conclua o login no navegador que abriu.');
@@ -60,6 +71,31 @@ export function VideoCard({
         {status[card.status] && <span role="status">{status[card.status]}</span>}
       </header>
       <p>{card.prompt}</p>
+      {open && (spaces.length > 1 || (spaces.length === 1 && !space)) ? (
+        <div className="video-options">
+          <label>
+            Espaço que paga
+            <select
+              value={space?.id ?? ''}
+              disabled={busy}
+              onChange={(e) => void price(card.model, card.options, e.target.value)}
+            >
+              {!space && (
+                <option value="" disabled>
+                  Escolha o espaço
+                </option>
+              )}
+              {spaces.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {spaceLabel(s)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      ) : (
+        space && <small>Espaço que paga: {spaceLabel(space)}</small>
+      )}
       {open ? (
         <div className="video-options">
           <label>
@@ -128,11 +164,13 @@ export function VideoCard({
       {login && <p role="status">{login}</p>}
       {card.file && <Film id={id} path={card.file} />}
       <footer>
-        {card.status === 'ready' && card.cost != null && (
+        {card.status === 'ready' && card.cost != null && space && (
           <button
             className="primary-button"
             disabled={busy}
-            onClick={() => void act({ type: 'video.generate', id, cost: card.cost! })}
+            onClick={() =>
+              void act({ type: 'video.generate', id, cost: card.cost!, space: space.id })
+            }
           >
             Gerar por {credits(card.cost)}
           </button>
@@ -142,11 +180,14 @@ export function VideoCard({
             Entrar no Higgsfield
           </button>
         )}
-        {open && card.status !== 'pricing' && card.cost == null && (
-          <button className="outline-button" disabled={busy} onClick={() => void price()}>
-            Consultar o preço
-          </button>
-        )}
+        {open &&
+          card.status !== 'pricing' &&
+          card.needs !== 'space' &&
+          (card.cost == null || !space) && (
+            <button className="outline-button" disabled={busy} onClick={() => void price()}>
+              Consultar o preço
+            </button>
+          )}
         {(card.status === 'uncertain' || (card.status === 'generating' && card.error)) && (
           <button
             className="outline-button"
