@@ -1384,6 +1384,7 @@ function AccountCard({
 }) {
   const [details, setDetails] = useState(false);
   const [manual, setManual] = useState('');
+  const [name, setName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   async function act(
     type:
@@ -1408,7 +1409,49 @@ function AccountCard({
           <Bot />
         </span>
         <div>
-          <strong>{a.name}</strong>
+          {name === null ? (
+            <strong>
+              {a.name}
+              <button
+                className="icon-button"
+                aria-label={`Renomear ${a.name}`}
+                title="Renomear"
+                onClick={() => setName(a.name)}
+              >
+                <PencilLine />
+              </button>
+            </strong>
+          ) : (
+            <form
+              className="account-rename"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void command({ type: 'account.patch', id: a.id, patch: { name } }).then(
+                  (r) => r.ok && setName(null),
+                );
+              }}
+            >
+              <input
+                autoFocus
+                aria-label="Nome da conta"
+                maxLength={80}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Escape') return;
+                  // Cancela só a edição, sem fechar a janela de contas.
+                  e.preventDefault();
+                  setName(null);
+                }}
+              />
+              <button className="outline-button" disabled={!name.trim()}>
+                Salvar
+              </button>
+              <button type="button" className="outline-button" onClick={() => setName(null)}>
+                Cancelar
+              </button>
+            </form>
+          )}
           <small>
             {names[a.provider]}
             {a.plan ? ` · ${a.plan}` : ''}

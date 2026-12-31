@@ -452,6 +452,7 @@ pub struct NewAccount {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AccountPatch {
+    pub name: Option<String>,
     pub paused: Option<bool>,
     pub priority: Option<i32>,
     // Value distinguishes an omitted group from an explicit null (remove group).

@@ -379,6 +379,12 @@ impl Core {
             Command::PatchAccount { id, patch } => {
                 valid_id(&id)?;
                 let mut a = self.store.account(&id)?;
+                if let Some(name) = patch.name {
+                    let name = name.trim();
+                    text(name, 80, false)?;
+                    if name.chars().any(char::is_control) { return Err("Nome inválido.".into()); }
+                    a.name = name.into();
+                }
                 if let Some(v) = patch.paused {
                     a.paused = v;
                 }
@@ -2272,6 +2278,20 @@ mod tests {
         a.models.clear();
         offline(&mut a, "erro".into(), true);
         assert!(!a.connected);
+    }
+    #[test]
+    fn renaming_an_account_changes_only_its_name() {
+        let mut f = fixture();
+        let before = account(&f.core, Some("shared"), 7);
+        let mut rename = |name: &str| {
+            let cmd = serde_json::from_value(json!({"type":"account.patch","id":before.id,"patch":{"name":name}})).unwrap();
+            f.core.command(cmd).map(|_| ())
+        };
+        rename("  Conta da agência ").unwrap();
+        for invalid in ["", "   ", "duas\nlinhas", &"a".repeat(81)] { assert!(rename(invalid).is_err()); }
+        let mut expected = json!(before);
+        expected["name"] = json!("Conta da agência");
+        assert_eq!(json!(f.core.store.account(&before.id).unwrap()), expected);
     }
     #[test]
     fn model_and_fixed_account_do_not_silently_fall_back() {
