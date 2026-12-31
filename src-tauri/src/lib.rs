@@ -68,8 +68,6 @@ async fn ollama_folder(window: tauri::WebviewWindow, path: String, copy: bool) -
     let active = providers::ollama::folder().await;
     let mut info = folder_script(include_str!("ollama_folder.ps1"), &path, active.as_deref(), copy).await?;
     info["active"] = active.into();
-    // Se o IAMaster abrir o Ollama depois, ele deve herdar a pasta nova.
-    if let (false, Some(folder)) = (path.is_empty(), info["configured"].as_str()) { std::env::set_var("OLLAMA_MODELS", folder); }
     Ok(info)
 }
 
