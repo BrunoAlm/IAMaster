@@ -109,6 +109,7 @@ export interface Conversation {
   autoRead?: boolean;
   brainstorm?: boolean;
   localHelp?: boolean;
+  googleFlow?: boolean;
   flow?: Flow | null;
 }
 export type RunStatus = 'queued' | 'running' | 'completed' | 'cancelled' | 'failed' | 'interrupted';
@@ -121,6 +122,18 @@ export interface Message {
   runId: string | null;
   mediaIds?: string[];
   speech?: SpeechOutput | null;
+  googleFlow?: GoogleFlowRequest | null;
+}
+export interface GoogleFlowRequest {
+  scene: string;
+  model: string;
+  duration: string;
+  resolution: string;
+  credits: number;
+  status: 'ready' | 'generating' | 'uncertain' | 'stopped' | 'missing' | 'completed';
+  code: string | null;
+  file: string | null;
+  note: string | null;
 }
 export type FlowRole = 'create' | 'execute' | 'review';
 export interface NewFlowStep {
@@ -342,6 +355,9 @@ export type Command =
   | { type: 'send'; input: SendRequest }
   | { type: 'cancel'; id: string }
   | { type: 'conversation.localHelp'; id: string; enabled: boolean }
+  | { type: 'conversation.googleFlow'; id: string; enabled: boolean }
+  | { type: 'googleFlow.generate'; id: string; code: string }
+  | { type: 'googleFlow.find'; id: string }
   | { type: 'flow.start'; id: string; flow: NewFlow }
   | { type: 'flow.resume'; id: string; action: FlowAction }
   | { type: 'flow.close'; id: string }

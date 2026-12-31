@@ -19,6 +19,8 @@ use tokio_util::sync::CancellationToken;
 mod relay;
 #[path = "harness.rs"]
 mod harness;
+#[path = "google_flow.rs"]
+mod google_flow;
 #[path = "flow.rs"]
 mod flow;
 
@@ -39,6 +41,7 @@ pub enum Event {
     ReadMedia { id: String, thumbnail: bool, reply: oneshot::Sender<Result<Vec<u8>, String>> },
     JobProgress(String, u64, Option<u64>),
     JobFinished(String, Result<JobOutput, String>),
+    FlowFile(String, oneshot::Sender<Result<PathBuf, String>>),
     Stop,
 }
 pub enum JobOutput {
@@ -67,6 +70,11 @@ impl Handle {
         let (reply, result) = oneshot::channel();
         self.tx.send(Event::ReadMedia { id, thumbnail, reply }).await.map_err(|_| "Núcleo local encerrado.")?;
         result.await.map_err(|_| "Não foi possível ler a mídia local.".to_string())?
+    }
+    pub async fn flow_file(&self, id: String) -> Result<PathBuf, String> {
+        let (reply, result) = oneshot::channel();
+        self.tx.send(Event::FlowFile(id, reply)).await.map_err(|_| "Núcleo local encerrado.")?;
+        result.await.map_err(|_| "Não foi possível ler o vídeo.".to_string())?
     }
     pub async fn command(&self, command: Command) -> Value {
         let (tx, rx) = oneshot::channel();
@@ -124,8 +132,12 @@ pub struct Core {
     held: VecDeque<String>,
     voice_speech: (f32, String),
     diagnostics: Option<Diagnostics>,
+    /// Turnos autorizados pelo cartão do Flow: execução → mensagem do cartão.
+    google_flows: HashMap<String, String>,
+    downloads: PathBuf,
+    videos: PathBuf,
 }
-pub fn start(root: PathBuf, notify: impl Fn() + Send + Sync + 'static) -> Result<Handle, String> {
+pub fn start(root: PathBuf, downloads: PathBuf, videos: PathBuf, notify: impl Fn() + Send + Sync + 'static) -> Result<Handle, String> {
     std::fs::create_dir_all(&root)
         .map_err(|_| "Não foi possível preparar o diretório de dados.")?;
     let (tx, mut rx) = mpsc::channel(128);
@@ -140,7 +152,7 @@ pub fn start(root: PathBuf, notify: impl Fn() + Send + Sync + 'static) -> Result
         let media = match MediaStore::new(&root) { Ok(media) => media, Err(error) => { let _ = ready_tx.send(Err(error)); return; } };
         let mut core = Core { store, root, tx: actor_tx, runtime, notify: Arc::new(notify), scheduler: Scheduler::default(),
             clients: HashMap::new(), pending: VecDeque::new(), active: HashMap::new(), refreshing: HashSet::new(), logging_out: HashSet::new(), login: None, media, media_jobs: HashMap::new(), preview_speech: None, media_pins: HashMap::new(),
-            voice: None, held: VecDeque::new(), voice_speech: (1.0, "faber-pt-BR".into()), diagnostics: None };
+            voice: None, held: VecDeque::new(), voice_speech: (1.0, "faber-pt-BR".into()), diagnostics: None, google_flows: HashMap::new(), downloads, videos };
         let _ = ready_tx.send(Ok(()));
         let lock_tx = core.tx.clone();
         // Locking Windows ends a voice session. Polling avoids a hidden message window; no state is changed here.
@@ -156,12 +168,16 @@ pub fn start(root: PathBuf, notify: impl Fn() + Send + Sync + 'static) -> Result
             }
         });
         if let Ok(state) = core.store.state() { for a in state.accounts { core.refresh(&a.id); } }
+        let _ = core.resume_flows();
         while let Some(event) = rx.blocking_recv() {
             if matches!(event, Event::Stop) { break; }
             let notify = !matches!(&event, Event::Command(Command::State, _));
             if let Event::ReadMedia { id, thumbnail, reply } = event {
                 let result = valid_id(&id).and_then(|_| core.store.media(&id)).and_then(|asset| core.media.read(&asset, thumbnail));
                 let _ = reply.send(result);
+                continue;
+            } else if let Event::FlowFile(id, reply) = event {
+                let _ = reply.send(core.flow_file(&id));
                 continue;
             } else if let Event::ImportVoice { session, conversation, speech_end_at, review, bytes, reply } = event {
                 let result = core.import_voice(&session, &conversation, speech_end_at, review, &bytes).and_then(|id| core.snapshot().map(|s| json!({"ok":true,"state":s,"createdId":id})));
@@ -189,7 +205,7 @@ pub fn start(root: PathBuf, notify: impl Fn() + Send + Sync + 'static) -> Result
                 core.shutdown();
                 break;
             }
-            if core.drain().is_err() { core.shutdown(); break; }
+            if core.drain().and_then(|_| core.settle_flows()).is_err() { core.shutdown(); break; }
             if notify { (core.notify)(); }
         }
         core.shutdown();
@@ -570,6 +586,15 @@ impl Core {
                 }.await; let _ = tx.send(Event::JobFinished(job, result)).await; });
             }
             Command::LocalHelp { id, enabled } => { valid_id(&id)?; let mut chat = self.store.conversation(&id)?; chat.local_help = enabled; self.store.save_chat(&chat)?; }
+            Command::GoogleFlow { id, enabled } => {
+                valid_id(&id)?;
+                let mut chat = self.store.conversation(&id)?;
+                if enabled && chat.provider != Provider::Claude { return Err("O Vídeo pelo Flow funciona só com o Claude. Troque o modelo desta conversa.".into()); }
+                chat.google_flow = enabled;
+                self.store.save_chat(&chat)?;
+            }
+            Command::GoogleFlowGenerate { id, code } => created = Some(self.generate_flow(&id, &code)?),
+            Command::GoogleFlowFind { id } => self.find_flow(&id)?,
             Command::Brainstorm { id, enabled } => { valid_id(&id)?; let mut chat = self.store.conversation(&id)?; chat.brainstorm = enabled; self.store.save_chat(&chat)?; }
             Command::VoiceStart { id: chat_id, speed, voice: voice_name } => {
                 valid_id(&chat_id)?;
@@ -676,7 +701,7 @@ impl Core {
         };
         let message = |role: &str, text: String, created_at: i64| Message {
             id: id(), conversation_id: c.id.clone(), role: role.into(), text, created_at,
-            run_id: Some(run.id.clone()), media_ids: vec![], speech: None,
+            run_id: Some(run.id.clone()), media_ids: vec![], speech: None, google_flow: None,
         };
         if let Some(f) = c.flow.as_mut().filter(|_| run.step) { let at = f.at; f.steps[at].run = Some(run.id.clone()); }
         let user = message("user", prompt, at);
@@ -732,7 +757,7 @@ impl Core {
                     && m.run_id.as_ref().is_some_and(|id| state.runs.iter().any(|r| &r.id == id && r.local_helper))
             }).cloned().collect()
         } else { vec![] };
-        let mut turn = Turn {
+        let mut turn = Turn { chrome: false,
             web: item.run.step && account.provider != Provider::Ollama, generate_image: image, image: image.then(|| account.image.clone().unwrap_or_default()),
             model: item.run.model.clone(), parts: vec![crate::providers::TurnPart::Text(prompt)],
             local_history, binding: None, updates, cancel: cancel.clone(),
@@ -772,7 +797,8 @@ impl Core {
             return Err("Reative o projeto antes de enviar.".into())
         }
         if c.workspace.local_only&&c.provider!=Provider::Ollama{return Err("Esta conversa exige um modelo local.".into())}
-        let mut relay = if user_text.starts_with("Instalação guiada de "){None}else{relay::for_turn(&c, &state, &media_ids, generate_image)};
+        // Com o Flow ligado, a troca automática de conta poderia repetir uma geração.
+        let mut relay = if user_text.starts_with("Instalação guiada de ")||c.google_flow{None}else{relay::for_turn(&c, &state, &media_ids, generate_image)};
         if let Some(p)=&mut relay {
             let agent_local=state.entries.iter().any(|e|e.kind=="agent"&&e.id==c.workspace.agent&&e.local_only);
             if c.workspace.local_only||agent_local {p.targets.retain(|t|state.accounts.iter().any(|a|a.id==t.account_id&&a.provider==Provider::Ollama));}
@@ -814,7 +840,7 @@ impl Core {
             text: user_text,
             created_at: at,
             run_id: Some(run.id.clone()),
-            media_ids, speech: None,
+            media_ids, speech: None, google_flow: None,
         };
         let answer = Message {
             id: id(),
@@ -823,7 +849,7 @@ impl Core {
             text: String::new(),
             created_at: at + 1,
             run_id: Some(run.id.clone()),
-            media_ids: vec![], speech: None,
+            media_ids: vec![], speech: None, google_flow: None,
         };
         if from_draft {
             c.draft.clear();
@@ -971,6 +997,8 @@ impl Core {
             let model = item.run.model.clone();
             let generate_image = item.run.generate_image;
             let web = !local;
+            let chrome = c.google_flow && account.provider == Provider::Claude;
+            if chrome { parts.insert(0, crate::providers::TurnPart::Context(self.flow_guide(&run)?)); }
             let last_folder = c.last_folder;
             let private_history=local&&(!private.is_empty()||c.workspace.local_only);
             let cancel = CancellationToken::new();
@@ -1018,7 +1046,7 @@ impl Core {
                     if let Some(info)=context {parts.insert(0,info);}
                 }
                 let result = client
-                    .turn(Turn {
+                    .turn(Turn { chrome,
                         web,
                         model,
                         parts,
@@ -1265,6 +1293,9 @@ impl Core {
                         };
                         a.item.answer.text = format!("{body}\n{status}").trim().to_owned();
                     }
+                    let mut flow = if uncertain || side || !self.store.conversation(&a.item.run.conversation_id)?.google_flow { None } else { google_flow::outcome(&mut a.item.answer) };
+                    self.finish_flow(&run, flow.as_ref(), a.item.run.error.as_deref())?;
+                    if let Some(google_flow::Outcome::Priced(card)) = flow.take() { a.item.answer.google_flow = Some(Box::new(card)); }
                     self.store.transaction(|| {
                         if let Some(path) = created {
                             let mut chat = self.store.conversation(&a.item.run.conversation_id)?;
@@ -1852,7 +1883,7 @@ mod tests {
             logging_out: HashSet::new(),
             login: None,
             media: MediaStore::new(dir.path()).unwrap(), media_jobs: HashMap::new(), preview_speech: None, media_pins: HashMap::new(),
-            voice: None, held: VecDeque::new(), voice_speech: (1.0, "faber-pt-BR".into()), diagnostics: None,
+            voice: None, held: VecDeque::new(), voice_speech: (1.0, "faber-pt-BR".into()), diagnostics: None, google_flows: HashMap::new(), downloads: dir.path().join("downloads"), videos: dir.path().join("videos"),
         };
         Fixture {
             core,
@@ -1924,7 +1955,7 @@ mod tests {
         let state=core.store.state().unwrap();
         let mut c=Conversation::new();
         c.workspace.project=book.clone();
-        let user=Message{id:id(),conversation_id:c.id.clone(),role:"user".into(),text:"Quem é a guardiã?".into(),created_at:now(),run_id:None,media_ids:vec![],speech:None};
+        let user=Message{id:id(),conversation_id:c.id.clone(),role:"user".into(),text:"Quem é a guardiã?".into(),created_at:now(),run_id:None,media_ids:vec![],speech:None, google_flow: None};
         let (log,prompt,_)=f._runtime.block_on(harness::prepare(&state,&c,&user,false).unwrap().render());
         assert!(prompt.contains("floresta")&&log.sources.contains(&custom)&&!log.sources.contains(&global)&&log.skipped.contains(&secret));
         assert!(harness::prepare(&state,&c,&user,true).unwrap().log.local_only);
@@ -2420,7 +2451,7 @@ mod tests {
             text: "Partial saved".into(),
             created_at: now(),
             run_id: Some(run.id),
-            media_ids: vec![], speech: None,
+            media_ids: vec![], speech: None, google_flow: None,
         };
         s.save_message(&m).unwrap();
         drop(s);
@@ -2454,7 +2485,7 @@ mod tests {
             text: "fixture".into(),
             created_at: now(),
             run_id: None,
-            media_ids: vec![], speech: None,
+            media_ids: vec![], speech: None, google_flow: None,
         };
         s.save_message(&m).unwrap();
         s.delete_chat(&c.id).unwrap();
@@ -3088,7 +3119,7 @@ mod tests {
         assert!(f.core.command(Command::VoiceStart { id: c.id.clone(), speed: 1.0, voice: "faber-pt-BR".into() }).is_err());
         f.core.command(Command::Brainstorm { id: c.id.clone(), enabled: true }).unwrap();
         assert!(f.core.store.conversation(&c.id).unwrap().brainstorm);
-        let user = Message { id: id(), conversation_id: c.id.clone(), role: "user".into(), text: "Ideia".into(), created_at: now(), run_id: None, media_ids: vec![], speech: None };
+        let user = Message { id: id(), conversation_id: c.id.clone(), role: "user".into(), text: "Ideia".into(), created_at: now(), run_id: None, media_ids: vec![], speech: None, google_flow: None };
         let parts = f.core.turn_parts(&user, &[], false, true).unwrap();
         assert!(matches!(&parts[0], crate::providers::TurnPart::Text(t) if t == voice::BRAINSTORM_STYLE));
         assert!(matches!(&parts[1], crate::providers::TurnPart::Text(t) if t == "Ideia"));
@@ -3096,5 +3127,96 @@ mod tests {
         let _ = voice_session(&mut f.core, &c);
         assert!(f.core.command(Command::VoiceStart { id: other.id.clone(), speed: 1.0, voice: "faber-pt-BR".into() }).is_err());
         assert!(f.core.command(Command::VoiceStop { id: id(), reason: "../../x".into() }).is_err());
+    }
+
+    #[test]
+    fn flow_generates_once_and_only_after_the_card_click() {
+        let mut f = fixture();
+        let core = &mut f.core;
+        std::fs::create_dir_all(&core.downloads).unwrap();
+        let mut a = account(core, None, 0); a.provider = Provider::Claude; core.store.save_account(&a).unwrap();
+        let mut c = chat(core, Some(&a));
+        c.provider = Provider::Codex; core.store.save_chat(&c).unwrap();
+        assert!(core.command(Command::GoogleFlow { id: c.id.clone(), enabled: true }).is_err());
+        c.provider = Provider::Claude; core.store.save_chat(&c).unwrap();
+        core.command(Command::GoogleFlow { id: c.id.clone(), enabled: true }).unwrap();
+        let blank = |text: &str, at: i64| Message { id: id(), conversation_id: c.id.clone(), role: "assistant".into(), text: text.into(), created_at: at, run_id: None, media_ids: vec![], speech: None, google_flow: None };
+        let priced = "Cena pronta.\n[[flow:{\"cena\":\"Café\",\"modelo\":\"Veo\",\"duracao\":\"3 s\",\"resolucao\":\"720p\",\"creditos\":9,\"pagina\":\"https://flow.google.com/project/x\"}]]";
+        let mut at = now();
+        let mut card = |core: &mut Core| {
+            at += 1000;
+            let mut m = blank(priced, at);
+            let Some(google_flow::Outcome::Priced(card)) = google_flow::outcome(&mut m) else { panic!() };
+            assert_eq!((m.text.as_str(), card.credits, card.status.as_str()), ("Cena pronta.", 9.0, "ready"));
+            let code = card.code.clone().unwrap();
+            m.google_flow = Some(Box::new(card)); core.store.save_message(&m).unwrap(); (m.id, code)
+        };
+        let clear = |core: &mut Core| for mut p in core.pending.drain(..) { p.run.status = "failed".into(); core.store.save_run(&p.run).unwrap(); };
+        let show = |core: &Core, id: &str| *core.store.state().unwrap().messages.into_iter().find(|m| m.id == id).unwrap().google_flow.unwrap();
+        // Código errado, clique duplo e preço antigo não autorizam nada.
+        let (old, old_code) = card(core);
+        let (id1, code) = card(core);
+        assert!(core.generate_flow(&old, &old_code).is_err() && core.generate_flow(&id1, "outro").is_err());
+        let run = core.generate_flow(&id1, &code).unwrap();
+        assert!(core.generate_flow(&id1, &code).is_err());
+        assert_eq!((show(core, &id1).status.as_str(), show(core, &id1).code), ("generating", None));
+        assert!(core.pending.iter().all(|p| p.relay.is_none()));
+        // Só o turno do clique recebe autorização.
+        assert!(core.flow_guide("outro turno").unwrap().contains("NÃO HÁ AUTORIZAÇÃO"));
+        assert!(core.flow_guide(&run).unwrap().contains("autorizou UMA geração") && show(core, &id1).sent);
+        // Saiu da fila sem resposta depois do envio: dúvida, nunca nova tentativa.
+        clear(core); core.settle_flows().unwrap();
+        assert_eq!(show(core, &id1).status, "uncertain");
+        assert!(core.generate_flow(&id1, &code).is_err());
+        // Não chegou a ser enviado, mesmo reabrindo o app: nada foi gerado.
+        let (id2, code) = card(core); core.generate_flow(&id2, &code).unwrap();
+        clear(core); core.google_flows.clear(); core.resume_flows().unwrap();
+        assert_eq!(show(core, &id2).status, "stopped");
+        // Sem Chrome nada foi enviado; outro erro deixa dúvida.
+        for (error, status) in [(crate::providers::CHROME_OFF, "stopped"), ("Claude não concluiu.", "uncertain")] {
+            let (key, code) = card(core); let run = core.generate_flow(&key, &code).unwrap();
+            core.flow_guide(&run).unwrap(); clear(core); core.finish_flow(&run, None, Some(error)).unwrap();
+            assert_eq!(show(core, &key).status, status);
+        }
+        // O vídeo é copiado, e o original fica.
+        let (id3, code) = card(core); let run = core.generate_flow(&id3, &code).unwrap(); clear(core);
+        core.finish_flow(&run, Some(&google_flow::Outcome::Video("café.mp4".into())), None).unwrap();
+        assert_eq!(show(core, &id3).status, "missing");
+        assert!(core.flow_file(&id3).is_err());
+        std::fs::write(core.downloads.join("café.mp4"), b"\0\0\0\x18ftypmp42resto").unwrap();
+        core.find_flow(&id3).unwrap();
+        assert_eq!(show(core, &id3).status, "completed");
+        assert_eq!(core.flow_file(&id3).unwrap(), core.videos.join("Flow").join("café.mp4"));
+        assert!(core.downloads.join("café.mp4").is_file());
+        // Caminhos, outros tipos e arquivos antigos são recusados.
+        std::fs::write(core.downloads.join("falso.mp4"), b"MZ programa disfarcado").unwrap();
+        std::fs::write(core.downloads.join("x.exe"), b"\0\0\0\x18ftypmp42resto").unwrap();
+        std::fs::create_dir(core.downloads.join("pasta.mp4")).unwrap();
+        for (name, since) in [("falso.mp4", 0), ("x.exe", 0), ("pasta.mp4", 0), ("..\\iamaster.db", 0), ("../café.mp4", 0), ("C:\\café.mp4", 0), ("café.mp4:x.mp4", 0), ("café.mp4", now() + 60_000)] {
+            assert!(google_flow::import(&core.downloads, &core.videos, name, since).is_err(), "{name}");
+        }
+        for bad in ["[[flow:{\"cena\":\"x\"}]]", "[[flow:oi]]", "[[flow-outro:{}]]", "[[flow-video:{}]]", "texto"] {
+            assert!(google_flow::outcome(&mut blank(bad, 1)).is_none());
+        }
+    }
+
+    #[test]
+    fn steps_never_prepare_or_approve_a_google_flow_video() {
+        let (mut f, mut c, ..) = flow_fixture(2);
+        c = f.core.store.conversation(&c.id).unwrap();
+        c.google_flow = true;
+        f.core.store.save_chat(&c).unwrap();
+        // Uma etapa que escreve a linha do Flow não cria cartão nem conclui um pedido.
+        let priced = "[[flow:{\"cena\":\"x\",\"modelo\":\"Veo\",\"duracao\":\"3 s\",\"resolucao\":\"720p\",\"creditos\":9}]]";
+        let mut ready = Message { id: id(), conversation_id: c.id.clone(), role: "assistant".into(), text: priced.into(), created_at: now() + 60_000, run_id: None, media_ids: vec![], speech: None, google_flow: None };
+        let Some(google_flow::Outcome::Priced(card)) = google_flow::outcome(&mut ready) else { panic!() };
+        let code = card.code.clone().unwrap();
+        ready.google_flow = Some(Box::new(card));
+        f.core.store.save_message(&ready).unwrap();
+        // Com etapas rodando, nem o botão de um cartão válido gera.
+        assert!(f.core.generate_flow(&ready.id, &code).is_err());
+        answer_step(&mut f.core, priced);
+        assert!(f.core.google_flows.is_empty());
+        assert_eq!(f.core.store.state().unwrap().messages.iter().filter(|m| m.google_flow.is_some()).count(), 1);
     }
 }

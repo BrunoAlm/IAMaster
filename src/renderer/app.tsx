@@ -5,6 +5,7 @@ import { LocalModels } from './LocalModels';
 import { LocalImages } from './LocalImages';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { GoogleFlowCard } from './GoogleFlowCard';
 import type {
   Account,
   Command,
@@ -40,6 +41,7 @@ import {
   Monitor,
   RefreshCw,
   Brush,
+  Clapperboard,
   UserPlus,
   ArrowUp,
   ChevronDown,
@@ -735,6 +737,23 @@ function App() {
                   <Settings2 />
                   Ajuda do modelo local{chat.localHelp === false ? '' : ' · ativa'}
                 </button>
+                {(chat.provider === 'claude' || chat.googleFlow) && (
+                  <button
+                    disabled={!!currentRun}
+                    aria-pressed={!!chat.googleFlow}
+                    title="O Claude usa o seu Chrome para preparar vídeos no Google Flow. A extensão precisa estar na mesma conta claude.ai."
+                    onClick={() =>
+                      void command({
+                        type: 'conversation.googleFlow',
+                        id: chat.id,
+                        enabled: !chat.googleFlow,
+                      })
+                    }
+                  >
+                    <Clapperboard />
+                    Vídeo pelo Flow{chat.googleFlow ? ' · ativo' : ''}
+                  </button>
+                )}
                 <button
                   disabled={!!currentRun || voiceActive}
                   onClick={() =>
@@ -855,7 +874,7 @@ function App() {
                               ? userQuestion(m.text)
                               : run?.step
                                 ? readableMark(m.text)
-                                : m.text.replace(/(?:^|\n)\[\[criar-pasta:[^\n]*$/, '')
+                                : m.text.replace(/(?:^|\n)\[\[(?:criar-pasta:|flow)[^\n]*$/, '')
                           }
                         />
                       ) : (
@@ -872,6 +891,14 @@ function App() {
                                   : 'Pensando…'
                               : 'Sem resposta textual.'}
                         </span>
+                      )}
+                      {m.googleFlow && (
+                        <GoogleFlowCard
+                          message={m}
+                          current={!!chat?.googleFlow && m.id === messages.at(-1)?.id}
+                          disabled={!!currentRun || working}
+                          command={command}
+                        />
                       )}
                       {m.role === 'assistant' && (
                         <div className="message-actions">
