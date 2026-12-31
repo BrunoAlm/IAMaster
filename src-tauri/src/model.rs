@@ -259,8 +259,24 @@ pub struct VideoCard {
     pub file: Option<String>,
     pub error: Option<String>,
     pub note: Option<String>,
-    /// "install" ou "login".
+    /// "install", "login" ou "space".
     pub needs: Option<String>,
+    /// Espaço do Higgsfield que paga. O preço só vale para ele, e o pedido continua nele até o fim.
+    pub space: Option<String>,
+    /// A pessoa escolheu este espaço. Vale como sugestão para os próximos cartões.
+    pub space_picked: bool,
+    pub spaces: Vec<VideoSpace>,
+}
+/// Espaço de trabalho da conta do Higgsfield.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VideoSpace {
+    pub id: String,
+    pub name: Option<String>,
+    pub plan: Option<String>,
+    pub credits: Option<f64>,
+    /// Selecionado no programa do Higgsfield, fora do IAMaster.
+    pub selected: bool,
 }
 /// Vídeo preparado no Google Flow, à espera do clique do usuário.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -537,9 +553,9 @@ pub enum Command {
     #[serde(rename = "video.create")]
     CreateVideo { id: String, prompt: String },
     #[serde(rename = "video.price")]
-    PriceVideo { id: String, model: String, options: std::collections::BTreeMap<String, String> },
+    PriceVideo { id: String, model: String, options: std::collections::BTreeMap<String, String>, #[serde(default)] space: Option<String> },
     #[serde(rename = "video.generate")]
-    GenerateVideo { id: String, cost: f64 },
+    GenerateVideo { id: String, cost: f64, space: String },
     #[serde(rename = "video.check")]
     CheckVideo { id: String },
     #[serde(rename = "conversation.googleFlow")]

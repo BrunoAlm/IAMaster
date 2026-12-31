@@ -1,5 +1,5 @@
 //! Cliente oficial do Higgsfield. Só `generate create` gasta créditos, e nada aqui o repete.
-use crate::model::VideoCard;
+use crate::model::{VideoCard, VideoSpace};
 use serde::Deserialize;
 use serde_json::Value;
 /// Linha com que a IA propõe um vídeo.
@@ -84,14 +84,20 @@ fn refused(output: &str) -> Fail {
     if has(&["http 402", "insufficient credit", "not enough credit"]) {
         return Fail::new("Sua conta não tem créditos ou plano para este vídeo.", false);
     }
+    // O IAMaster sempre informa o espaço: esta resposta indica um programa que ignora a variável.
+    if has(&["no workspace selected"]) {
+        return Fail::new("O programa do Higgsfield não aceitou o espaço escolhido e nada foi gerado. Atualize-o com npm install -g @higgsfield/cli.", false);
+    }
     let detail: String = output.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(240).collect();
     let sure = has(&["unknown model", "unknown params", "unknown flag", "http 400", "http 403", "http 404", "http 422", "http 429"]);
     Fail::new(if detail.is_empty() { "O Higgsfield não respondeu.".into() } else { format!("Resposta do Higgsfield: {detail}") }, !sure)
 }
-async fn run(exe: &Path, args: &[&str], limit: Duration) -> Result<String, Fail> {
+/// `space` define quem paga só nesta execução. A seleção do programa não é alterada.
+async fn run(exe: &Path, args: &[&str], space: Option<&str>, limit: Duration) -> Result<String, Fail> {
     let mut command = tokio::process::Command::new(exe);
     // Com a entrada aberta, o cliente pode esperar para sempre.
     command.args(args).kill_on_drop(true).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if let Some(space) = space { command.env("HIGGSFIELD_WORKSPACE_ID", space); }
     #[cfg(windows)]
     command.creation_flags(0x08000000);
     let child = crate::providers::supervisor::spawn(command).map_err(|_| Fail::new("Não foi possível abrir o programa do Higgsfield.", false))?;
@@ -101,8 +107,8 @@ async fn run(exe: &Path, args: &[&str], limit: Duration) -> Result<String, Fail>
     let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_owned();
     if out.status.success() { Ok(text(&out.stdout)) } else { Err(refused(&format!("{} {}", text(&out.stderr), text(&out.stdout)))) }
 }
-async fn json(exe: &Path, args: &[&str], limit: Duration) -> Result<Value, Fail> {
-    serde_json::from_str(&run(exe, args, limit).await?).map_err(|_| Fail::new("Não entendi a resposta do Higgsfield.", true))
+async fn json(exe: &Path, args: &[&str], space: Option<&str>, limit: Duration) -> Result<Value, Fail> {
+    serde_json::from_str(&run(exe, args, space, limit).await?).map_err(|_| Fail::new("Não entendi a resposta do Higgsfield.", true))
 }
 fn generate<'a>(verb: &'a str, args: &'a [String]) -> Vec<&'a str> {
     ["generate", verb].into_iter().chain(args.iter().map(String::as_str)).chain(["--json"]).collect()
@@ -125,35 +131,78 @@ fn price(v: &Value) -> Option<f64> {
     let first = *found.first()?;
     (first.is_finite() && first >= 0.0 && found.iter().all(|n| *n == first)).then_some(first)
 }
-pub async fn cost(exe: &Path, args: &[String]) -> Result<f64, Fail> {
-    let reply = json(exe, &generate("cost", args), SECONDS(60)).await?;
+pub async fn cost(exe: &Path, args: &[String], space: &str) -> Result<f64, Fail> {
+    let reply = json(exe, &generate("cost", args), Some(space), SECONDS(60)).await?;
     price(&reply).ok_or_else(|| Fail::new("Não consegui ler o preço. Por segurança, a geração fica bloqueada.", false))
 }
 
-fn job_id(v: &Value) -> Option<String> {
-    let id = v.as_str().or_else(|| v["id"].as_str()).or_else(|| v["job_id"].as_str())?;
+fn safe_id(id: &str) -> Option<String> {
     (!id.is_empty() && id.len() <= 100 && !id.starts_with('-') && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))).then(|| id.to_owned())
 }
+fn job_id(v: &Value) -> Option<String> { safe_id(v.as_str().or_else(|| v["id"].as_str()).or_else(|| v["job_id"].as_str())?) }
 /// A resposta pode vir como lista, objeto único ou lista dentro de um campo.
 fn items(v: &Value) -> Vec<&Value> {
     match v {
         Value::Array(list) => list.iter().collect(),
-        _ => ["ids", "job_ids", "jobs", "items", "data"].iter().find_map(|k| v[*k].as_array()).map_or_else(|| vec![v], |l| l.iter().collect()),
+        _ => ["ids", "job_ids", "jobs", "items", "data", "workspaces"].iter().find_map(|k| v[*k].as_array()).map_or_else(|| vec![v], |l| l.iter().collect()),
     }
 }
+/// Um item ilegível invalida a lista: escondê-lo poderia fazer parecer que só existe um espaço.
+fn read_spaces(v: &Value) -> Option<Vec<VideoSpace>> {
+    items(v).into_iter().map(|w| {
+        let text = |keys: &[&str]| keys.iter().find_map(|k| w[*k].as_str()).map(|s| one_line(s).chars().take(80).collect::<String>()).filter(|s| !s.is_empty());
+        let number = |v: &Value| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok()).filter(|n: &f64| n.is_finite());
+        Some(VideoSpace {
+            id: safe_id(w["id"].as_str().or_else(|| w["workspace_id"].as_str())?)?,
+            name: text(&["name", "title"]), plan: text(&["plan_type", "plan", "plan_name"]),
+            credits: ["credits", "credit_balance", "balance"].iter().find_map(|k| number(&w[*k])),
+            selected: w["is_selected"].as_bool().or_else(|| w["selected"].as_bool()).unwrap_or(false),
+        })
+    }).collect()
+}
+/// Espaços da conta. É também o que revela a falta de login: sem espaço, o programa reclama dele primeiro.
+async fn spaces(exe: &Path) -> Result<Vec<VideoSpace>, Fail> {
+    let list = match run(exe, &["workspace", "list", "--json"], None, SECONDS(60)).await {
+        // Sem login, a lista falha como se fosse rede e só a dica cita o login.
+        Err(f) if f.text.to_lowercase().contains("auth login") => return Err(Fail { text: "Entre na sua conta do Higgsfield para continuar. Se já entrou, confira a internet.".into(), needs: Some("login"), unsure: false }),
+        other => other?,
+    };
+    serde_json::from_str(&list).ok().as_ref().and_then(read_spaces)
+        .ok_or_else(|| Fail::new("Não entendi a lista de espaços do Higgsfield. Por segurança, a geração fica bloqueada.", false))
+}
+#[derive(Debug, PartialEq)]
+pub struct Quote { pub spaces: Vec<VideoSpace>, pub space: Option<String>, pub price: Result<f64, Fail> }
+/// Confere o espaço e consulta o preço nele. Com mais de um espaço, quem escolhe é a pessoa.
+pub async fn quote(exe: &Path, args: &[String], wanted: Option<&str>) -> Quote {
+    let ask = |text: &str| Err(Fail { text: text.into(), needs: Some("space"), unsure: false });
+    let spaces = match spaces(exe).await { Ok(list) => list, Err(f) => return Quote { spaces: vec![], space: wanted.map(str::to_owned), price: Err(f) } };
+    let space = match (wanted, spaces.as_slice()) {
+        (Some(id), list) => list.iter().find(|s| s.id == id),
+        (None, [only]) => Some(only),
+        _ => None,
+    }.map(|s| s.id.clone());
+    let price = match &space {
+        Some(id) => cost(exe, args, id).await,
+        None if spaces.is_empty() => Err(Fail::new("Sua conta do Higgsfield não mostrou nenhum espaço de trabalho.", false)),
+        None if wanted.is_some() => ask("O espaço escolhido não aparece mais na sua conta. Escolha outro."),
+        None => ask("Escolha o espaço que vai pagar este vídeo."),
+    };
+    Quote { spaces, space, price }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Sent { Jobs(Vec<String>), PriceChanged(f64) }
 /// Confere o preço de novo e envia uma única vez.
-pub async fn create(exe: &Path, args: &[String], agreed: f64) -> Result<Sent, Fail> {
-    let now = cost(exe, args).await.map_err(|f| Fail { unsure: false, ..f })?;
+pub async fn create(exe: &Path, args: &[String], space: &str, agreed: f64) -> Result<Sent, Fail> {
+    let now = cost(exe, args, space).await.map_err(|f| Fail { unsure: false, ..f })?;
     if now != agreed { return Ok(Sent::PriceChanged(now)); }
-    let reply = json(exe, &generate("create", args), SECONDS(180)).await?;
+    let reply = json(exe, &generate("create", args), Some(space), SECONDS(180)).await?;
     let jobs: Vec<_> = items(&reply).into_iter().filter_map(job_id).collect();
     if jobs.is_empty() { Err(Fail::new("O Higgsfield respondeu sem o número do pedido.", true)) } else { Ok(Sent::Jobs(jobs)) }
 }
 /// Procura na conta um pedido cuja resposta se perdeu. Não gera nada.
-pub async fn find(exe: &Path, prompt: &str, known: &[String]) -> Result<Option<String>, Fail> {
-    let list = json(exe, &["generate", "list", "--json", "--video", "--size", "100"], SECONDS(60)).await?;
+pub async fn find(exe: &Path, prompt: &str, known: &[String], space: Option<&str>) -> Result<Option<String>, Fail> {
+    let list = json(exe, &["generate", "list", "--json", "--video", "--size", "100"], space, SECONDS(60)).await?;
     if !list.is_array() && items(&list) == [&list] { return Err(Fail::new("Não entendi a lista de pedidos do Higgsfield.", true)); }
     Ok(items(&list).into_iter().filter(|j| j["params"]["prompt"].as_str().is_some_and(|p| one_line(p) == prompt))
         .filter_map(job_id).find(|id| !known.contains(id)))
@@ -162,10 +211,10 @@ pub async fn find(exe: &Path, prompt: &str, known: &[String]) -> Result<Option<S
 #[derive(Debug, PartialEq)]
 pub enum Stop { Failed(String), Later(String) }
 /// Espera, consulta o resultado e baixa. Pode ser chamado de novo sem custo.
-pub async fn finish(exe: &Path, job: &str, folder: &Path) -> Result<PathBuf, Stop> {
+pub async fn finish(exe: &Path, job: &str, folder: &Path, space: Option<&str>) -> Result<PathBuf, Stop> {
     let later = |f: Fail| Stop::Later(f.text);
-    let _ = run(exe, &["generate", "wait", job, "--json", "--wait-timeout", "30m", "--wait-interval", "5s"], SECONDS(31 * 60)).await;
-    let reply = json(exe, &["generate", "get", job, "--json"], SECONDS(60)).await.map_err(later)?;
+    let _ = run(exe, &["generate", "wait", job, "--json", "--wait-timeout", "30m", "--wait-interval", "5s"], space, SECONDS(31 * 60)).await;
+    let reply = json(exe, &["generate", "get", job, "--json"], space, SECONDS(60)).await.map_err(later)?;
     let found = items(&reply).into_iter().find(|v| job_id(v).as_deref() == Some(job)).ok_or_else(|| Stop::Later("O Higgsfield não mostrou este pedido.".into()))?;
     let status = found["status"].as_str().unwrap_or_default().to_lowercase();
     if ["failed", "error", "canceled", "cancelled", "nsfw", "rejected"].contains(&status.as_str()) {
@@ -208,7 +257,7 @@ async fn download(url: &str, folder: &Path, job: &str, https: bool) -> Result<Pa
 }
 /// Abre o login oficial no navegador. A senha nunca passa pelo IAMaster.
 pub async fn login() -> Result<(), String> {
-    run(&executable()?, &["auth", "login"], SECONDS(600)).await.map(drop).map_err(|_| "O login não foi concluído. Tente de novo.".into())
+    run(&executable()?, &["auth", "login"], None, SECONDS(600)).await.map(drop).map_err(|_| "O login não foi concluído. Tente de novo.".into())
 }
 
 #[cfg(test)]
@@ -253,22 +302,54 @@ mod tests {
     #[tokio::test]
     async fn client_answers_are_handled_without_a_second_create() {
         let exe = fake();
-        assert_eq!(cost(&exe, &list("ok \"aspas\" ação")).await, Ok(7.5));
-        assert_eq!(create(&exe, &list("ok"), 7.5).await, Ok(Sent::Jobs(vec!["job-1".into()])));
-        assert_eq!(create(&exe, &list("ok"), 5.0).await, Ok(Sent::PriceChanged(7.5)));
-        assert_eq!(create(&exe, &list("sessao"), 7.5).await.unwrap_err().needs, Some("login"));
-        assert!(!create(&exe, &list("credito"), 7.5).await.unwrap_err().unsure);
-        assert!(create(&exe, &list("queda"), 7.5).await.unwrap_err().unsure);
-        assert!(create(&exe, &list("quebrada"), 7.5).await.unwrap_err().unsure);
-        assert!(run(&exe, &["generate", "create", "kling3_0", "--prompt", "lenta"], Duration::from_millis(300)).await.unwrap_err().unsure);
-        assert_eq!(find(&exe, "queda", &[]).await, Ok(Some("job-achado".into())));
-        assert_eq!(find(&exe, "queda", &["job-achado".into()]).await, Ok(None));
+        assert_eq!(cost(&exe, &list("ok \"aspas\" ação"), "ws-1").await, Ok(7.5));
+        assert_eq!(create(&exe, &list("ok"), "ws-1", 7.5).await, Ok(Sent::Jobs(vec!["job-1".into()])));
+        assert_eq!(create(&exe, &list("ok"), "ws-1", 5.0).await, Ok(Sent::PriceChanged(7.5)));
+        assert_eq!(create(&exe, &list("sessao"), "ws-1", 7.5).await.unwrap_err().needs, Some("login"));
+        assert!(!create(&exe, &list("credito"), "ws-1", 7.5).await.unwrap_err().unsure);
+        assert!(create(&exe, &list("queda"), "ws-1", 7.5).await.unwrap_err().unsure);
+        assert!(create(&exe, &list("quebrada"), "ws-1", 7.5).await.unwrap_err().unsure);
+        assert!(run(&exe, &["generate", "create", "kling3_0", "--prompt", "lenta"], Some("ws-1"), Duration::from_millis(300)).await.unwrap_err().unsure);
+        assert_eq!(find(&exe, "queda", &[], Some("ws-1")).await, Ok(Some("job-achado".into())));
+        assert_eq!(find(&exe, "queda", &["job-achado".into()], Some("ws-1")).await, Ok(None));
         let folder = tempfile::tempdir().unwrap();
-        assert!(matches!(finish(&exe, "job-falhou", folder.path()).await, Err(Stop::Failed(_))));
-        assert!(matches!(finish(&exe, "job-andando", folder.path()).await, Err(Stop::Later(_))));
+        assert!(matches!(finish(&exe, "job-falhou", folder.path(), Some("ws-1")).await, Err(Stop::Failed(_))));
+        assert!(matches!(finish(&exe, "job-andando", folder.path(), Some("ws-1")).await, Err(Stop::Later(_))));
         // O endereço falso é http: o download recusa.
-        assert!(matches!(finish(&exe, "job-1", folder.path()).await, Err(Stop::Later(_))));
+        assert!(matches!(finish(&exe, "job-1", folder.path(), Some("ws-1")).await, Err(Stop::Later(_))));
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+    }
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn the_person_chooses_who_pays() {
+        let folder = tempfile::tempdir().unwrap();
+        let exe = folder.path().join("hf.exe");
+        std::fs::copy(fake(), &exe).unwrap();
+        let account = |text: &str| std::fs::write(folder.path().join("spaces.json"), text).unwrap();
+        let args = list("ok");
+        // Sem login atrás do erro de espaço.
+        account("login");
+        assert_eq!(quote(&exe, &args, None).await.price.unwrap_err().needs, Some("login"));
+        assert_eq!(quote(&exe, &args, Some("ws-1")).await.space.as_deref(), Some("ws-1"));
+        account(r#"[{"id":"ws-1","name":null,"plan_type":"starter","credits":280,"is_selected":false,"user_role":"owner"}]"#);
+        let one = quote(&exe, &args, None).await;
+        assert_eq!((one.space.as_deref(), &one.price), (Some("ws-1"), &Ok(7.5)));
+        assert_eq!(one.spaces, [VideoSpace { id: "ws-1".into(), name: None, plan: Some("starter".into()), credits: Some(280.0), selected: false }]);
+        // Vários: nem o selecionado no programa é usado sem escolha.
+        account(r#"{"workspaces":[{"id":"ws-1","name":"Meu"},{"id":"ws-2","name":"Time","is_selected":true}]}"#);
+        let many = quote(&exe, &args, None).await;
+        assert!(many.space.is_none() && many.spaces[1].selected && many.price.unwrap_err().needs == Some("space"));
+        assert_eq!(quote(&exe, &args, Some("ws-2")).await.price, Ok(7.5));
+        // Sumiu: não troca sozinho, mesmo restando um só.
+        account(r#"[{"id":"ws-1"}]"#);
+        let gone = quote(&exe, &args, Some("ws-2")).await;
+        assert!(gone.space.is_none() && gone.price.unwrap_err().needs == Some("space"));
+        assert!(!create(&exe, &args, "ws-2", 7.5).await.unwrap_err().unsure);
+        for odd in ["[]", "{}", r#"[{"id":"ws-1"},{"nome":"sem id"}]"#, r#"[{"id":"--x"}]"#, "oi"] {
+            account(odd);
+            let q = quote(&exe, &args, None).await;
+            assert!(q.space.is_none() && q.price.is_err(), "{odd}");
+        }
     }
     #[tokio::test]
     async fn incomplete_download_leaves_no_video() {
