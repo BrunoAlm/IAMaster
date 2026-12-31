@@ -268,6 +268,7 @@ export interface NewAccount {
   name: string;
 }
 export interface AccountPatch {
+  name?: string;
   paused?: boolean;
   priority?: number;
   group?: string | null;
