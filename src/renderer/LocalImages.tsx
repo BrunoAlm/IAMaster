@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import type { Account, Command, ImageSettings, Reply } from '../shared/contracts';
+import { BrandSelect } from './Brand';
 import { Status } from './Controls';
 
 const defaults: ImageSettings = {
@@ -90,15 +91,15 @@ export function LocalImages({
         <>
           <label>
             Modelo de imagem
-            <select value={form.checkpoint} onChange={(e) => save({ checkpoint: e.target.value })}>
-              <option value="">Primeiro disponível · {models[0].name}</option>
-              {models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-              {missing && <option value={form.checkpoint}>{form.checkpoint} · ausente</option>}
-            </select>
+            <BrandSelect
+              value={form.checkpoint}
+              pick={(checkpoint) => save({ checkpoint })}
+              options={[
+                { id: '', name: `Primeiro disponível · ${models[0].name}` },
+                ...models,
+                ...(missing ? [{ id: form.checkpoint, name: `${form.checkpoint} · ausente` }] : []),
+              ].map((m) => ({ value: m.id, label: m.name, provider: 'comfyui' as const }))}
+            />
           </label>
           <label>
             Formato

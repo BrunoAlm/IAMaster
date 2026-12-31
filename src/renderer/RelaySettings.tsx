@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { BrandIcon, BrandSelect } from './Brand';
 import type { Account, Conversation, Relay, State } from '../shared/contracts';
 
 export function resolvedRelay(chat: Conversation, state: State): Relay | null {
@@ -35,11 +36,11 @@ export function RelaySettings({
   const choices = accounts
     .filter((a) => a.connected && !a.paused && !targets.some((t) => t.accountId === a.id))
     .flatMap((a) => a.models.map((m) => ({ accountId: a.id, model: m.id, identity: a.identity })));
+  const providerOf = (t: Relay['targets'][number]) =>
+    accounts.find((a) => a.id === t.accountId)?.provider;
   function label(t: Relay['targets'][number]) {
     const a = accounts.find((a) => a.id === t.accountId);
-    return [a?.provider, a?.name ?? 'Conta ausente', t.identity, t.model]
-      .filter(Boolean)
-      .join(' · ');
+    return [a?.name ?? 'Conta ausente', t.identity, t.model].filter(Boolean).join(' · ');
   }
   return (
     <>
@@ -59,9 +60,8 @@ export function RelaySettings({
       </label>
       {targets.map((t, i) => (
         <div className="relay-row" key={t.accountId}>
-          <span>
-            {i + 1}. {label(t)}
-          </span>
+          {i + 1}.{providerOf(t) && <BrandIcon provider={providerOf(t)!} model={t.model} />}
+          <span>{label(t)}</span>
           <button
             disabled={!i}
             onClick={() => {
@@ -77,20 +77,24 @@ export function RelaySettings({
       ))}
       <label>
         Ordem das reservas
-        <select
+        <BrandSelect
           value=""
           disabled={targets.length >= 8 || !choices.length}
-          onChange={(e) => setTargets([...targets, choices[Number(e.target.value)]])}
-        >
-          <option disabled value="">
-            {choices.length ? 'Adicionar conta e modelo' : 'Sem outras contas disponíveis'}
-          </option>
-          {choices.map((t, i) => (
-            <option key={i} value={i}>
-              {label(t)}
-            </option>
-          ))}
-        </select>
+          pick={(value) => setTargets([...targets, choices[Number(value)]])}
+          options={[
+            {
+              value: '',
+              label: choices.length ? 'Adicionar conta e modelo' : 'Sem outras contas disponíveis',
+              disabled: true,
+            },
+            ...choices.map((t, i) => ({
+              value: String(i),
+              label: label(t),
+              provider: providerOf(t),
+              model: t.model,
+            })),
+          ]}
+        />
       </label>
       <label className="checkbox-label">
         <input

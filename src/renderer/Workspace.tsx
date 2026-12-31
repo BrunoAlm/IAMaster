@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Check, ChevronRight, Cpu, Download, Search, UserRoundPlus } from 'lucide-react';
+import { Check, ChevronRight, Download, Search, UserRoundPlus } from 'lucide-react';
+import { BrandIcon, BrandSelect } from './Brand';
 import type { Account, Conversation, Selection } from '../shared/contracts';
 
 export function Mark() {
@@ -86,14 +87,14 @@ export function ModelPicker({
           </label>
           <label className="route">
             Conta
-            <select value={account} onChange={(e) => setAccount(e.target.value)}>
-              <option value="">Automática</option>
-              {connected.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
+            <BrandSelect
+              value={account}
+              pick={setAccount}
+              options={[
+                { value: '', label: 'Automática' },
+                ...connected.map((a) => ({ value: a.id, label: a.name, provider: a.provider })),
+              ]}
+            />
           </label>
         </>
       )}
@@ -103,7 +104,7 @@ export function ModelPicker({
             key={m.provider + m.id}
             onClick={() => pick({ provider: m.provider, model: m.id, accountId: account || null })}
           >
-            <Cpu />
+            <BrandIcon provider={m.provider} model={m.id} />
             <span>
               {m.name}
               <small>
