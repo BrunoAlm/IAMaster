@@ -801,9 +801,25 @@ kbd {
   padding-left: var(--s4);
   list-style: disc;
 }
-.steps li > textarea {
+.steps textarea {
   width: 100%;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 400;
+  resize: vertical;
+}
+.steps li > textarea {
   margin-top: var(--s2);
+}
+.steps small {
+  display: inline;
+}
+.steps .steps-row select {
+  width: auto;
 }
 .steps-row {
   display: flex;
@@ -812,7 +828,7 @@ kbd {
   gap: var(--s2);
 }
 .steps-row > input,
-.steps-model {
+.steps .steps-model {
   flex: 1;
   min-width: 0;
 }

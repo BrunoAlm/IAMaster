@@ -188,6 +188,10 @@ pub struct FlowStep {
     /// Última execução e última execução concluída.
     pub run: Option<String>, pub answer: Option<String>,
 }
+/// Decisão do usuário sobre a etapa parada: repetir, considerar concluída ou devolver para correção.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FlowAction { Repeat, Accept, Return }
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewFlow { pub goal: String, pub folder: String, pub limit: u8, pub steps: Vec<NewFlowStep> }
@@ -463,7 +467,7 @@ pub enum Command {
     #[serde(rename = "flow.start")]
     FlowStart { id: String, flow: NewFlow },
     #[serde(rename = "flow.resume")]
-    FlowResume { id: String, accept: bool },
+    FlowResume { id: String, action: FlowAction },
     #[serde(rename = "flow.close")]
     FlowClose { id: String },
     #[serde(rename = "conversation.brainstorm")]

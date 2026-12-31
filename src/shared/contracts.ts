@@ -129,6 +129,7 @@ export interface NewFlowStep {
   role: FlowRole;
   task: string;
 }
+export type FlowAction = 'repeat' | 'accept' | 'return';
 export interface NewFlow {
   goal: string;
   folder: string;
@@ -342,7 +343,7 @@ export type Command =
   | { type: 'cancel'; id: string }
   | { type: 'conversation.localHelp'; id: string; enabled: boolean }
   | { type: 'flow.start'; id: string; flow: NewFlow }
-  | { type: 'flow.resume'; id: string; accept: boolean }
+  | { type: 'flow.resume'; id: string; action: FlowAction }
   | { type: 'flow.close'; id: string }
   | { type: 'conversation.brainstorm'; id: string; enabled: boolean }
   | { type: 'voice.start'; id: string; speed: number; voice: string }

@@ -60,5 +60,6 @@ test('the chat model is preferred and unavailable accounts stay out', () => {
 test('only the final mark is made readable', () => {
   const mark = '[[etapa:{"resultado":"corrigir","problemas":["Falta medir"]}]]';
   assert.equal(readableMark('Vi tudo\n' + mark), 'Vi tudo\n**Revisão: corrigir**\n- Falta medir');
+  assert.equal(readableMark('[etapa:{"resultado":"aprovado"}]'), '**Revisão: aprovado**');
   assert.equal(readableMark(mark + '\nfim'), mark + '\nfim');
 });

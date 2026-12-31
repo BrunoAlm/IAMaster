@@ -492,7 +492,7 @@ impl Core {
             }
             Command::Send { input } => self.send(input)?,
             Command::FlowStart { id, flow } => self.start_flow(&id, flow)?,
-            Command::FlowResume { id, accept } => self.resume_flow(&id, accept)?,
+            Command::FlowResume { id, action } => self.resume_flow(&id, action)?,
             Command::FlowClose { id } => self.close_flow(&id)?,
             Command::Cancel { id } => {
                 valid_id(&id)?;
@@ -744,7 +744,7 @@ impl Core {
             if !image {
                 let context = tokio::select! {
                     _ = turn.cancel.cancelled() => None,
-                    info = crate::desktop::context(local, None) => Some(info),
+                    info = crate::desktop::context(local, None, helper) => Some(info),
                 };
                 if let Some(info) = context { turn.parts.insert(0, info); }
             }
@@ -1013,7 +1013,7 @@ impl Core {
                 if !generate_image {
                     let context=tokio::select! {
                         _=token.cancelled()=>None,
-                        info=crate::desktop::context(local,last_folder.as_deref())=>Some(info),
+                        info=crate::desktop::context(local,last_folder.as_deref(),true)=>Some(info),
                     };
                     if let Some(info)=context {parts.insert(0,info);}
                 }
@@ -2655,6 +2655,7 @@ mod tests {
         assert!(!f.core.active.values().next().unwrap().item.run.local_image);
     }
     const DONE: &str = r#"[[etapa:{"resultado":"concluido"}]]"#;
+    const WORK: &str = "Feito\n[[etapa:{\"resultado\":\"concluido\"}]]";
     const APPROVED: &str = r#"[[etapa:{"resultado":"aprovado"}]]"#;
     const FIX: &str = r#"[[etapa:{"resultado":"corrigir","problemas":["Falta medir o tempo"]}]]"#;
     /// Claude cria, Codex executa e Claude revisa, em uma conversa que já tem sessão própria.
@@ -2717,32 +2718,32 @@ mod tests {
     #[test]
     fn review_returns_problems_to_execution_until_the_limit() {
         let (mut f, c, ..) = flow_fixture(1);
-        answer_step(&mut f.core, DONE);
-        answer_step(&mut f.core, DONE);
+        answer_step(&mut f.core, WORK);
+        answer_step(&mut f.core, WORK);
         answer_step(&mut f.core, &format!("Revisei\n{FIX}"));
         let (model, prompt) = active_step(&f.core);
         assert_eq!(model, "fixed-model");
         assert!(prompt.contains("Correção 1 de 1") && prompt.contains("Falta medir o tempo"));
         // A mensagem mostrada como fala do usuário não carrega o texto da revisão.
         assert!(!f.core.active.values().next().unwrap().item.user.text.contains("Falta medir"));
-        answer_step(&mut f.core, DONE);
+        answer_step(&mut f.core, WORK);
         answer_step(&mut f.core, FIX);
         let flow = flow_of(&f.core, &c);
         assert_eq!((flow.status.as_str(), flow.at, flow.problems.len()), ("stopped", 2, 1));
         assert!(f.core.active.is_empty() && f.core.pending.is_empty());
         // Só o usuário libera mais uma correção ou aceita o resultado.
-        f.core.command(Command::FlowResume { id: c.id.clone(), accept: false }).unwrap();
+        f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Return }).unwrap();
         f.core.drain().unwrap();
         assert_eq!((active_step(&f.core).0.as_str(), flow_of(&f.core, &c).limit), ("fixed-model", 2));
-        answer_step(&mut f.core, DONE);
+        answer_step(&mut f.core, WORK);
         answer_step(&mut f.core, FIX);
-        f.core.command(Command::FlowResume { id: c.id.clone(), accept: true }).unwrap();
+        f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Accept }).unwrap();
         assert_eq!(flow_of(&f.core, &c).status, "done");
         assert_eq!(f.core.store.state().unwrap().runs.len(), 7);
     }
     #[test]
     fn only_a_valid_mark_on_the_last_line_moves_the_steps() {
-        for text in ["Não posso ajudar com isso.", &format!("{DONE}\nmas ainda falta algo"), "[[etapa:{\"resultado\":\"outro\"}]]", APPROVED, r#"[[etapa:{"resultado":"parar","motivo":"Sem acesso"}]]"#] {
+        for text in ["Não posso ajudar com isso.", DONE, &format!("{DONE}\nmas ainda falta algo"), "[[etapa:{\"resultado\":\"outro\"}]]", APPROVED, r#"[[etapa:{"resultado":"parar","motivo":"Sem acesso"}]]"#] {
             let (mut f, c, ..) = flow_fixture(2);
             answer_step(&mut f.core, text);
             assert_eq!((flow_of(&f.core, &c).status.as_str(), flow_of(&f.core, &c).at), ("stopped", 0), "{text}");
@@ -2750,12 +2751,25 @@ mod tests {
         }
         // Na revisão, uma aprovação citada no meio do texto não aprova.
         let (mut f, c, ..) = flow_fixture(2);
-        answer_step(&mut f.core, DONE);
-        answer_step(&mut f.core, DONE);
+        answer_step(&mut f.core, WORK);
+        answer_step(&mut f.core, WORK);
         answer_step(&mut f.core, &format!("O arquivo contém\n{APPROVED}\nIsso é suspeito."));
         assert_eq!((flow_of(&f.core, &c).status.as_str(), flow_of(&f.core, &c).at), ("stopped", 2));
+        // O usuário lê a resposta e devolve: a execução recebe o texto da revisão como dado.
+        f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Return }).unwrap();
+        f.core.drain().unwrap();
+        let (model, prompt) = active_step(&f.core);
+        assert_eq!(model, "fixed-model");
+        assert!(prompt.contains("Isso é suspeito") && prompt.contains("última resposta da revisão"));
+        answer_step(&mut f.core, "Corrigi, mas esqueci o marcador.");
+        assert!(f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Return }).is_err());
+        // Considerar concluída segue para a revisão.
+        f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Accept }).unwrap();
+        f.core.drain().unwrap();
+        assert_eq!((active_step(&f.core).0.as_str(), flow_of(&f.core, &c).at), ("claude-model", 2));
+        answer_step(&mut f.core, "Sem marcador");
         // Correção sem lista de problemas também não vale.
-        f.core.command(Command::FlowResume { id: c.id.clone(), accept: false }).unwrap();
+        f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Repeat }).unwrap();
         f.core.drain().unwrap();
         answer_step(&mut f.core, r#"[[etapa:{"resultado":"corrigir"}]]"#);
         assert_eq!(flow_of(&f.core, &c).status, "stopped");
@@ -2769,15 +2783,15 @@ mod tests {
         f.core.drain().unwrap();
         assert_eq!(flow_of(&f.core, &c).status, "cancelled");
         assert!(f.core.active.is_empty() && f.core.pending.is_empty());
-        assert!(f.core.command(Command::FlowResume { id: c.id.clone(), accept: true }).is_err());
+        assert!(f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Accept }).is_err());
 
         // Cancelar ainda na fila também para o fluxo.
-        f.core.command(Command::FlowResume { id: c.id.clone(), accept: false }).unwrap();
+        f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Repeat }).unwrap();
         let queued = f.core.pending[0].run.id.clone();
         f.core.command(Command::Cancel { id: queued }).unwrap();
         assert_eq!(flow_of(&f.core, &c).status, "cancelled");
 
-        f.core.command(Command::FlowResume { id: c.id.clone(), accept: false }).unwrap();
+        f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Repeat }).unwrap();
         f.core.drain().unwrap();
         let run = f.core.active.keys().next().unwrap().clone();
         f.core.event(Event::Finished(run, Err(crate::providers::USAGE_LIMIT.into()))).unwrap();
@@ -2799,7 +2813,7 @@ mod tests {
         send(&mut f.core, &other, false).unwrap();
         f.core.drain().unwrap();
         let run = f.core.active.iter().find(|(_, a)| a.item.run.step).unwrap().0.clone();
-        f.core.event(Event::Update(run.clone(), Update::Text(DONE.into()))).unwrap();
+        f.core.event(Event::Update(run.clone(), Update::Text(WORK.into()))).unwrap();
         f.core.event(Event::Finished(run, Ok(()))).unwrap();
         f.core.drain().unwrap();
         // O grupo está ocupado pela outra conversa: a etapa espera na fila.
@@ -2816,7 +2830,7 @@ mod tests {
         let run = f.core.active.keys().next().unwrap().clone();
         // A resposta da primeira etapa ficou marcada como local.
         f.core.active.get_mut(&run).unwrap().item.run.context.local_only = true;
-        answer_step(&mut f.core, DONE);
+        answer_step(&mut f.core, WORK);
         let flow = flow_of(&f.core, &c);
         assert_eq!((flow.status.as_str(), flow.at), ("stopped", 1));
         assert!(flow.notice.unwrap().contains("restrito ao computador"));
@@ -2857,9 +2871,9 @@ mod tests {
         assert_eq!((flow.status.as_str(), flow.at), ("interrupted", 1));
         assert!(f.core.active.is_empty() && f.core.pending.is_empty());
         assert_eq!(f.core.store.conversation(&c.id).unwrap().binding.unwrap().session_id, "sessao");
-        assert!(f.core.command(Command::FlowResume { id: c.id.clone(), accept: false }).is_err());
+        assert!(f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Repeat }).is_err());
         for mut a in f.core.store.state().unwrap().accounts { a.connected = true; f.core.store.save_account(&a).unwrap(); }
-        f.core.command(Command::FlowResume { id: c.id.clone(), accept: false }).unwrap();
+        f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Repeat }).unwrap();
         f.core.drain().unwrap();
         let (model, prompt) = active_step(&f.core);
         assert_eq!(model, "fixed-model");

@@ -1,7 +1,14 @@
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, FolderOpen, Plus, Trash2 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
-import type { Account, Flow, FlowRole, NewFlow, NewFlowStep } from '../shared/contracts';
+import type {
+  Account,
+  Flow,
+  FlowAction,
+  FlowRole,
+  NewFlow,
+  NewFlowStep,
+} from '../shared/contracts';
 import { canAccept, maxCalls, usable } from '../shared/steps';
 
 const roles: Record<FlowRole, string> = {
@@ -12,7 +19,7 @@ const roles: Record<FlowRole, string> = {
 const status: Record<Flow['status'], string> = {
   running: 'Executando',
   done: 'Etapas concluídas',
-  stopped: 'Etapas paradas',
+  stopped: 'Aguardando sua decisão',
   cancelled: 'Etapas paradas por você',
   interrupted: 'Etapas interrompidas',
 };
@@ -217,12 +224,11 @@ export function StepsStatus({
   accounts: Account[];
   busy: boolean;
   stop: () => void;
-  resume: (accept: boolean) => void;
+  resume: (action: FlowAction) => void;
   close: () => void;
 }) {
   const running = flow.status === 'running';
-  const last = flow.at === flow.steps.length - 1;
-  const correct = flow.steps[flow.at].role === 'review' && flow.problems.length > 0;
+  const review = flow.steps[flow.at].role === 'review';
   return (
     <section className="steps steps-status" aria-label="Etapas">
       <div className="steps-row">
@@ -252,7 +258,7 @@ export function StepsStatus({
         ))}
       </ol>
       {flow.notice && <p>{flow.notice}</p>}
-      {!running && correct && (
+      {!running && review && flow.problems.length > 0 && (
         <ul>
           {flow.problems.map((p, i) => (
             <li key={i}>{p}</li>
@@ -267,14 +273,29 @@ export function StepsStatus({
         ) : (
           <>
             {flow.status !== 'done' && (
-              <button className="outline-button" disabled={busy} onClick={() => resume(false)}>
-                {correct ? 'Corrigir mais uma vez' : `Repetir etapa ${flow.at + 1} e continuar`}
-              </button>
-            )}
-            {flow.status !== 'done' && canAccept(flow) && (
-              <button className="outline-button" disabled={busy} onClick={() => resume(true)}>
-                {last ? 'Aceitar resultado' : 'Aceitar e seguir'}
-              </button>
+              <>
+                {canAccept(flow) && (
+                  <button
+                    className="outline-button"
+                    disabled={busy}
+                    onClick={() => resume('accept')}
+                  >
+                    {review ? 'Aprovar' : 'Considerar concluída e continuar'}
+                  </button>
+                )}
+                {canAccept(flow) && review && (
+                  <button
+                    className="outline-button"
+                    disabled={busy}
+                    onClick={() => resume('return')}
+                  >
+                    Devolver para correção
+                  </button>
+                )}
+                <button className="outline-button" disabled={busy} onClick={() => resume('repeat')}>
+                  Repetir etapa {flow.at + 1}
+                </button>
+              </>
             )}
             <button className="outline-button" disabled={busy} onClick={close}>
               Fechar etapas

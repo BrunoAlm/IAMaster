@@ -89,19 +89,26 @@ export function maxCalls(steps: { role: FlowRole }[], limit: number) {
 }
 /** Troca o marcador do fim da resposta por um texto legível. */
 export function readableMark(text: string) {
-  return text.replace(/(^|\n)[ \t]*\[\[etapa:([^\n]*)\]\]\s*$/, (_, start: string, raw: string) => {
-    try {
-      const mark = JSON.parse(raw) as { resultado: string; motivo?: string; problemas?: string[] };
-      if (mark.resultado === 'corrigir')
-        return `${start}**Revisão: corrigir**\n${(mark.problemas ?? []).map((p) => '- ' + p).join('\n')}`;
-      if (mark.resultado === 'parar') return `${start}**Parou:** ${mark.motivo ?? ''}`;
-      return (
-        start + (mark.resultado === 'aprovado' ? '**Revisão: aprovado**' : '**Etapa concluída**')
-      );
-    } catch {
-      return _;
-    }
-  });
+  return text.replace(
+    /(^|\n)[ \t]*\[{1,2}etapa:([^\n]*?)\]{1,2}\s*$/,
+    (_, start: string, raw: string) => {
+      try {
+        const mark = JSON.parse(raw) as {
+          resultado: string;
+          motivo?: string;
+          problemas?: string[];
+        };
+        if (mark.resultado === 'corrigir')
+          return `${start}**Revisão: corrigir**\n${(mark.problemas ?? []).map((p) => '- ' + p).join('\n')}`;
+        if (mark.resultado === 'parar') return `${start}**Parou:** ${mark.motivo ?? ''}`;
+        return (
+          start + (mark.resultado === 'aprovado' ? '**Revisão: aprovado**' : '**Etapa concluída**')
+        );
+      } catch {
+        return _;
+      }
+    },
+  );
 }
 export const canAccept = (f: Flow) => {
   const step = f.steps[f.at];

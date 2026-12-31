@@ -57,6 +57,12 @@ O tipo do modelo (SD 1.5 ou SDXL) define o tamanho da imagem e é detectado pelo
 
 A descrição e a imagem ficam no histórico deste PC e não são enviadas aos modelos de conversa. Para mostrar uma imagem a um modelo com visão, clique em **Usar novamente** e envie a mensagem.
 
+## Etapas na mesma conversa
+
+Escreva um pedido que cite dois ou mais modelos ou contas, como "Claude crie o código, mande o Codex executar e depois você revisa", e use **Dividir em etapas**. Confira conta, modelo, tarefa e papel de cada etapa antes de **Executar etapas**.
+
+A revisão pode devolver problemas para a etapa de execução, até o limite escolhido. Se uma etapa falhar, ficar sem cota ou não confirmar que terminou, o fluxo para e você decide como seguir. A sessão e o modelo da conversa não mudam. Cada etapa gasta a cota da conta escolhida, e os modelos alteram arquivos do PC sem pedir confirmação.
+
 ## Modelo local como ajudante
 
 Com o Ollama conectado, um modelo local pode fazer parte do trabalho de duas formas:

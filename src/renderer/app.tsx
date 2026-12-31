@@ -1044,7 +1044,7 @@ function App() {
               accounts={state.accounts}
               busy={!!currentRun || working}
               stop={() => currentRun && void command({ type: 'cancel', id: currentRun.id })}
-              resume={(accept) => void command({ type: 'flow.resume', id: chat.id, accept })}
+              resume={(action) => void command({ type: 'flow.resume', id: chat.id, action })}
               close={() => void command({ type: 'flow.close', id: chat.id })}
             />
           )}
