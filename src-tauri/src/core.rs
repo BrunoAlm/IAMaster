@@ -198,6 +198,11 @@ pub fn start(root: PathBuf, notify: impl Fn() + Send + Sync + 'static) -> Result
 fn local_image(state: &State, message: &Message) -> bool {
     message.run_id.as_ref().is_some_and(|id| state.runs.iter().any(|r| &r.id == id && r.local_image))
 }
+/// O Ollama fechado continua disponível com os modelos já conhecidos: ele abre ao ser usado.
+fn offline(a: &mut Account, error: String, ollama_installed: bool) {
+    a.connected = a.provider == Provider::Ollama && ollama_installed && !a.models.is_empty();
+    a.problem = Some(if a.connected { crate::providers::ollama::CLOSED.into() } else { error });
+}
 fn failure(error: &str) -> Value {
     json!({"ok":false,"error":error})
 }
@@ -989,10 +994,7 @@ impl Core {
                             Some("Entre com sua assinatura no perfil desta conta.".into())
                         };
                     }
-                    Err(e) => {
-                        a.connected = false;
-                        a.problem = Some(e);
-                    }
+                    Err(e) => offline(&mut a, e, crate::providers::ollama::installed()),
                 }
                 self.store.save_account(&a)?;
                 if a.connected && self.login.as_ref().is_some_and(|l| l.view.account_id == id) {
@@ -1214,6 +1216,8 @@ impl Core {
                     self.scheduler.release(&run);
                     // Atualiza a conexão exibida quando o ComfyUI não respondeu.
                     if a.item.run.local_image && a.item.run.status == "failed" { self.refresh(&a.account.id); }
+                    // O Ollama pode ter sido aberto por esta mensagem.
+                    if a.account.provider == Provider::Ollama && a.account.problem.is_some() { self.refresh(&a.account.id); }
                     let status = a.item.run.status.clone();
                     self.voice_run_finished(&run, &status, a.item.run.error.clone(), &a.item.answer.text)?;
                 }
@@ -2209,6 +2213,21 @@ mod tests {
         core.drain().unwrap();
         assert!(core.active.is_empty());
         assert_eq!(core.store.state().unwrap().runs[0].status, "failed");
+    }
+    #[test]
+    fn closed_ollama_keeps_its_known_models_available() {
+        let f = fixture();
+        let mut a = account(&f.core, None, 0);
+        offline(&mut a, "erro".into(), true);
+        assert!(!a.connected && a.problem.as_deref() == Some("erro"));
+        a.provider = Provider::Ollama;
+        offline(&mut a, "erro".into(), false);
+        assert!(!a.connected);
+        offline(&mut a, "erro".into(), true);
+        assert!(a.connected && a.problem.as_deref() == Some(crate::providers::ollama::CLOSED));
+        a.models.clear();
+        offline(&mut a, "erro".into(), true);
+        assert!(!a.connected);
     }
     #[test]
     fn model_and_fixed_account_do_not_silently_fall_back() {
