@@ -22,6 +22,36 @@ fn app() -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 pub fn installed() -> bool { app().is_some() }
+#[cfg(windows)]
+fn registry(root: windows::Win32::System::Registry::HKEY, key: &str, name: &str) -> Option<String> {
+    use windows::{core::HSTRING, Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ}};
+    let mut buffer = vec![0u16; 32768];
+    let mut bytes = (buffer.len() * 2) as u32;
+    // RRF_RT_REG_SZ também aceita REG_EXPAND_SZ, já expandido.
+    unsafe { RegGetValueW(root, &HSTRING::from(key), &HSTRING::from(name), RRF_RT_REG_SZ, None, Some(buffer.as_mut_ptr().cast()), Some(&mut bytes)) }.ok().ok()?;
+    let text = String::from_utf16_lossy(&buffer[..bytes as usize / 2]);
+    Some(text.trim_end_matches('\0').to_string()).filter(|s| !s.is_empty())
+}
+/// Pasta dos modelos configurada agora. A variável herdada pelo IAMaster pode estar desatualizada.
+fn models_folder() -> Option<String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+        registry(HKEY_CURRENT_USER, "Environment", "OLLAMA_MODELS")
+            .or_else(|| registry(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment", "OLLAMA_MODELS"))
+    }
+    #[cfg(not(windows))]
+    None
+}
+fn launcher(app: PathBuf, folder: Option<String>) -> std::process::Command {
+    let mut command = std::process::Command::new(app);
+    command.arg("hidden").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    match folder {
+        Some(folder) => command.env("OLLAMA_MODELS", folder),
+        None => command.env_remove("OLLAMA_MODELS"),
+    };
+    command
+}
 /// Abre o Ollama em segundo plano, só quando um modelo local vai ser usado. Não o fecha depois.
 async fn wake() -> Result<(), String> {
     static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -33,11 +63,7 @@ async fn open(base: &str, app: Option<PathBuf>, wait: Duration) -> Result<(), St
     let ready = || async { client.get(format!("{base}/version")).send().await.is_ok_and(|r| r.status().is_success()) };
     if ready().await { return Ok(()); }
     let app = app.ok_or("Ollama não encontrado. Instale ou abra o Ollama e tente novamente.")?;
-    std::process::Command::new(app)
-        .arg("hidden")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+    launcher(app, models_folder())
         .spawn()
         .map_err(|_| "Não foi possível abrir o Ollama. Abra pelo menu Iniciar e tente novamente.")?;
     let limit = tokio::time::Instant::now() + wait;
@@ -354,6 +380,25 @@ mod tests {
         assert!(open(&base, None, Duration::ZERO).await.unwrap_err().contains("não encontrado"));
         let missing = Some(PathBuf::from("Z:/nao-existe/ollama app.exe"));
         assert!(open(&base, missing, Duration::ZERO).await.unwrap_err().contains("menu Iniciar"));
+    }
+    #[test]
+    fn opens_with_the_current_models_folder() {
+        let folder = |value: Option<&str>| {
+            let command = launcher("ollama app.exe".into(), value.map(Into::into));
+            let found = command.get_envs().find(|(name, _)| *name == "OLLAMA_MODELS").map(|(_, v)| v.map(|v| v.to_os_string()));
+            found
+        };
+        assert_eq!(folder(Some(r"D:\Modelos")), Some(Some(r"D:\Modelos".into())));
+        // Sem pasta configurada, a variável herdada é removida.
+        assert_eq!(folder(None), Some(None));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn reads_text_from_the_registry() {
+        use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+        let key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        assert!(registry(HKEY_LOCAL_MACHINE, key, "SystemRoot").unwrap().to_lowercase().contains("windows"));
+        assert!(registry(HKEY_LOCAL_MACHINE, key, "IAMasterInexistente").is_none());
     }
     #[test]
     fn skip_remote() {
