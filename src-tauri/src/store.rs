@@ -182,7 +182,7 @@ impl Store {
                 r.error =
                     Some("Execução interrompida ao fechar. Não reenviada automaticamente.".into());
                 self.save_run(&r)?;
-                if r.local_image || r.local_helper { continue; }
+                if r.local_image || r.local_helper || r.step { continue; }
                 let mut c = self.conversation(&r.conversation_id)?;
                 if let Some(b) = &mut c.binding {
                     b.session_id.clear();
@@ -194,6 +194,13 @@ impl Store {
                         session_id: String::new(),
                     });
                 }
+                self.save_chat(&c)?;
+            }
+            // As etapas nunca são reenviadas sozinhas.
+            for mut c in self.state()?.conversations {
+                let Some(f) = c.flow.as_mut().filter(|f| f.status == "running") else { continue };
+                f.status = "interrupted".into();
+                f.notice = Some("O aplicativo fechou durante as etapas. Nada foi reenviado.".into());
                 self.save_chat(&c)?;
             }
             // A voice session never resumes listening or automatic sending after a restart.
