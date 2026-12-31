@@ -349,12 +349,7 @@ function App() {
   async function newChat() {
     const r = await command({ type: 'conversation.create' });
     if (r.ok && r.createdId) {
-      if (chat?.model)
-        await command({
-          type: 'conversation.select',
-          id: r.createdId,
-          selection: { provider: chat.provider, model: chat.model, accountId: chat.accountId },
-        });
+      // Sem herdar o modelo da conversa anterior: cada conversa começa pela escolha dele.
       if (!chat && draft) {
         await command({ type: 'conversation.draft', id: r.createdId, text: draft });
         setDrafts((old) => ({ ...old, unsaved: '' }));
@@ -555,6 +550,18 @@ function App() {
     setDialog(null);
     setLocalOpen(true);
   }
+  // Durante uma resposta, vale o modelo que está respondendo, mesmo após uma troca automática.
+  const using =
+    currentRun?.accountId && account
+      ? { provider: account.provider, model: currentRun.model, account: account.name }
+      : chat?.model
+        ? {
+            provider: chat.provider,
+            model: chat.model,
+            account:
+              state.accounts.find((a) => a.id === chat.accountId)?.name ?? 'Conta automática',
+          }
+        : null;
   const opener = !messages.length && !currentRun;
   const sendLabel =
     mention?.tool.label ?? (chat?.model ? 'Enviar mensagem' : 'Escolher modelo antes de enviar');
@@ -1163,16 +1170,12 @@ function App() {
             <div className="composer-tools">
               <button
                 className="model-summary"
-                title="Escolher conta e modelo"
+                title={using ? `${using.account} · ${using.model}` : 'Escolher conta e modelo'}
                 disabled={!!currentRun || voiceActive}
                 onClick={() => setDialog('models')}
               >
-                {chat?.model ? (
-                  <BrandIcon provider={chat.provider} model={chat.model} />
-                ) : (
-                  <Sparkles />
-                )}
-                <span>{chat?.model || 'Escolher modelo'}</span>
+                {using ? <BrandIcon provider={using.provider} model={using.model} /> : <Sparkles />}
+                <span>{using?.model ?? 'Escolher modelo'}</span>
                 <ChevronDown />
               </button>
               <button

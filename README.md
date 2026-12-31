@@ -47,7 +47,7 @@ Para modelos já instalados, basta verificar a conexão e selecionar **Ollama ·
 
 ## Conta, modelo e contexto
 
-Na barra de texto, o botão do modelo abre todas as contas juntas: Claude, Codex, Ollama e as demais. Escolha a conta e depois o modelo dela. **Automática** deixa o IAMaster escolher a conta. O botão **Contexto** fica ao lado.
+Na barra de texto, o botão do modelo abre todas as contas juntas: Claude, Codex, Ollama e as demais. Escolha a conta e depois o modelo dela. **Automática** deixa o IAMaster escolher a conta. O botão **Contexto** fica ao lado. Cada conversa nova começa sem modelo: escolha antes do primeiro envio. Depois, o botão mostra sempre o modelo em uso.
 
 ## Um Enter para tudo
 
