@@ -108,6 +108,7 @@ export interface Conversation {
   draftMedia?: string[];
   autoRead?: boolean;
   brainstorm?: boolean;
+  localHelp?: boolean;
 }
 export type RunStatus = 'queued' | 'running' | 'completed' | 'cancelled' | 'failed' | 'interrupted';
 export interface Message {
@@ -141,6 +142,7 @@ export interface Run {
   createdAt: number;
   generateImage?: boolean;
   localImage?: boolean;
+  localHelper?: boolean;
   imageStatus?: 'waiting' | 'generating' | 'received' | 'failed' | null;
 }
 export interface State {
@@ -286,6 +288,7 @@ export interface SendRequest {
   confirmTransfer?: boolean;
   generateImage?: boolean;
   localImage?: boolean;
+  localModel?: string;
 }
 export type Command =
   | { type: 'harness.save'; entry: Entry }
@@ -314,6 +317,7 @@ export type Command =
   | { type: 'conversation.relay'; id: string; relay: Relay | null }
   | { type: 'send'; input: SendRequest }
   | { type: 'cancel'; id: string }
+  | { type: 'conversation.localHelp'; id: string; enabled: boolean }
   | { type: 'conversation.brainstorm'; id: string; enabled: boolean }
   | { type: 'voice.start'; id: string; speed: number; voice: string }
   | { type: 'voice.pause' | 'voice.resume'; id: string }

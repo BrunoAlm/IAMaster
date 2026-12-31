@@ -335,7 +335,9 @@ export function LocalModels({ state, chat, open, close, command, connect, useMod
                 <div className="pc-row runtime">
                   <Status active={!!local?.connected}>
                     {local?.connected
-                      ? 'Ollama conectado'
+                      ? local.problem
+                        ? 'Ollama fechado, abre ao usar'
+                        : 'Ollama conectado'
                       : pc?.ollama
                         ? 'Ollama detectado'
                         : 'Ollama offline'}

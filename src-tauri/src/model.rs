@@ -160,7 +160,11 @@ pub struct Conversation {
     pub brainstorm: bool,
     #[serde(default)]
     pub last_folder: Option<String>,
+    /// Permite que o modelo principal delegue partes ao Ollama deste PC.
+    #[serde(default = "enabled")]
+    pub local_help: bool,
 }
+fn enabled() -> bool { true }
 impl Conversation {
     pub fn new() -> Self {
         Self {
@@ -178,6 +182,7 @@ impl Conversation {
             auto_read: false,
             brainstorm: false,
             last_folder: None,
+            local_help: true,
         }
     }
 }
@@ -221,6 +226,9 @@ pub struct Run {
     /// Gerada no ComfyUI deste PC. Fica fora do histórico enviado aos modelos de conversa.
     #[serde(default)]
     pub local_image: bool,
+    /// Enviada pelo usuário direto ao Ollama, sem passar pelo modelo da conversa.
+    #[serde(default)]
+    pub local_helper: bool,
 }
 impl Run {
     pub fn active(&self) -> bool {
@@ -416,6 +424,8 @@ pub enum Command {
     RemoveEngine { id: String },
     #[serde(rename = "media.cancel")]
     CancelMediaJob { id: String },
+    #[serde(rename = "conversation.localHelp")]
+    LocalHelp { id: String, enabled: bool },
     #[serde(rename = "conversation.brainstorm")]
     Brainstorm { id: String, enabled: bool },
     #[serde(rename = "voice.start")]
@@ -472,6 +482,9 @@ pub struct SendRequest {
     pub generate_image: bool,
     #[serde(default)]
     pub local_image: bool,
+    /// Modelo do Ollama que recebe só este texto.
+    #[serde(default)]
+    pub local_model: Option<String>,
 }
 
 pub fn text(value: &str, max: usize, empty: bool) -> Result<(), String> {

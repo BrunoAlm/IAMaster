@@ -57,6 +57,15 @@ O tipo do modelo (SD 1.5 ou SDXL) define o tamanho da imagem e é detectado pelo
 
 A descrição e a imagem ficam no histórico deste PC e não são enviadas aos modelos de conversa. Para mostrar uma imagem a um modelo com visão, clique em **Usar novamente** e envie a mensagem.
 
+## Modelo local como ajudante
+
+Com o Ollama conectado, um modelo local pode fazer parte do trabalho de duas formas:
+
+- **O modelo principal delega.** Ele pode enviar uma parte simples ao Ollama, conferir o retorno e continuar a mesma resposta. Para impedir isso em uma conversa, abra **⋯ → Ajuda do modelo local**.
+- **Você envia direto.** O seletor **Modelo local**, no campo de mensagem e abaixo de cada resposta, envia só aquele texto ao modelo escolhido. Esse envio não depende do modelo principal, da conta nem da cota dele. Se o principal ainda estiver respondendo, clique em **Interromper** antes.
+
+O modelo local recebe apenas o que foi enviado direto a ele nesta conversa. A resposta entra no histórico, e o modelo principal a recebe na sua próxima mensagem. **Continuar com…** prepara essa mensagem. Os modelos locais aceitam somente texto.
+
 **Etapa 3 em desenvolvimento**, por autorização do usuário mesmo com os testes das etapas 1 e 2 pendentes. Arquitetura: **Tauri 2 + Rust + React/TypeScript + SQLite**, sem Pi. O código inclui imagens, gravação, transcrição/voz local, exportação, **conversa por voz contínua para brainstorm** (envio automático, narração por trechos, interrupção pela fala, apertar para falar) e instalador NSIS. Os testes automatizados das etapas 2 e 3 foram aprovados; a validação manual e com contas reais continua pendente. Consulte o [plano](docs/plano-aplicacao-windows.md), a [base Tauri](docs/etapa-1-tauri.md), os registros das etapas [2](docs/etapa-2-desenvolvimento.md) e [3](docs/etapa-3-desenvolvimento.md) e a [instalação no Windows](docs/instalacao-windows.md).
 
 ## Executar em desenvolvimento
