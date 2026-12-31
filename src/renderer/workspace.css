@@ -247,8 +247,6 @@ kbd {
   font-weight: 500;
   color: var(--muted);
   margin: 0;
-  border-left: 1px solid var(--line);
-  padding-left: var(--s4);
   min-width: 0;
 }
 .model-summary {
@@ -1061,4 +1059,65 @@ i.brand-icon {
 .video-film small {
   overflow-wrap: anywhere;
   user-select: text;
+}
+.mention-menu,
+.mention-target {
+  order: 0;
+  width: 100%;
+}
+/* Na tela inicial o campo fica no meio: abaixo do texto, o menu não o empurra. */
+.initial .mention-menu {
+  order: 1;
+}
+.mention-menu {
+  max-height: 232px;
+  overflow: auto;
+}
+.mention-menu > div,
+.mention-target {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2);
+  border-radius: var(--radius);
+  font-size: var(--body);
+}
+.mention-menu > div {
+  cursor: pointer;
+}
+.mention-menu > div:hover {
+  background: var(--hover);
+}
+.mention-menu > [aria-selected='true'] {
+  background: var(--tint);
+}
+.mention-menu small,
+.mention-target small {
+  color: var(--muted);
+  font-size: var(--caption);
+}
+.mention-menu small {
+  margin-left: auto;
+  text-align: right;
+}
+.mention-target {
+  background: var(--tint);
+}
+.composer .model-summary {
+  border: 0;
+  max-width: 220px;
+  gap: var(--s2);
+  font-size: var(--label);
+}
+.picker-back {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  min-height: var(--control);
+  font-weight: 600;
+}
+.picker-back small {
+  margin-left: auto;
+  color: var(--accent);
 }

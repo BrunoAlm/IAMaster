@@ -24,6 +24,8 @@ import { ModelFolder } from './ModelFolder';
 import { BrandIcon, BrandSelect } from './Brand';
 import { VideoCard } from './VideoCard';
 import { StepsEditor, StepsStatus } from './Steps';
+import { MentionPanel, useMentions } from './Mentions';
+import { findMention, toolsFor } from '../shared/mentions';
 import { readableMark, splitSteps } from '../shared/steps';
 import { desktop, mediaCommand } from './desktop';
 import {
@@ -42,6 +44,7 @@ import {
   Monitor,
   RefreshCw,
   Brush,
+  AtSign,
   Clapperboard,
   UserPlus,
   ArrowUp,
@@ -51,7 +54,6 @@ import {
   Download,
   Ellipsis,
   FileDown,
-  ImagePlus,
   Lightbulb,
   ListChecks,
   MessageSquare,
@@ -276,6 +278,9 @@ function App() {
     (r) => r.conversationId === selected && ['running', 'queued'].includes(r.status),
   );
   const draft = chat ? (drafts[chat.id] ?? chat.draft) : (drafts.unsaved ?? '');
+  const tools = useMemo(() => toolsFor(full.accounts), [full.accounts]);
+  const mention = useMemo(() => findMention(draft, tools), [draft, tools]);
+  const mentions = useMentions({ draft, tools, input, edit: editDraft });
   const suggested = useMemo(
     () => splitSteps(draft, state.accounts, chat),
     [draft, state.accounts, chat?.accountId, chat?.model],
@@ -368,7 +373,35 @@ function App() {
     // Persist every edit, including while another chat is streaming.
     void command({ type: 'conversation.draft', id: chat.id, text });
   }
-  async function send(confirmTransfer = false, generateImage = false) {
+  /** O único envio da barra. O arroba decide para onde a mensagem vai. */
+  async function submit() {
+    if (currentRun || working || capturing || voiceActive) return;
+    if (!mention) return send();
+    const { tool, text } = mention;
+    if (tool.id === 'comfyui' && !comfy?.models.length) return setDialog('images');
+    if (!text) {
+      setNotice(`Escreva o pedido junto com @${tool.token} e aperte Enter.`);
+      return;
+    }
+    if (tool.id === 'comfyui') return generateLocal(text);
+    if (tool.id === 'higgsfield') return createVideo(text);
+    if (tool.model) return sendLocal(text, tool.model, true);
+    const needs = tool.id === 'flow' ? 'claude' : 'codex';
+    if (chat?.provider !== needs || !chat.model) {
+      setNotice(
+        `${tool.label} precisa de uma conversa com o ${names[needs]}. Escolha um modelo dele e aperte Enter de novo.`,
+      );
+      setDialog('models');
+      return;
+    }
+    if (tool.id === 'codex') return send(text, true);
+    if (!chat.googleFlow) {
+      const on = await command({ type: 'conversation.googleFlow', id: chat.id, enabled: true });
+      if (!on.ok) return;
+    }
+    return send(`Crie um vídeo no Google Flow: ${text}`);
+  }
+  async function send(text = draft, generateImage = false) {
     const hasImages = chat?.draftMedia?.some((id) =>
       state.media?.some((a) => a.id === id && a.kind === 'image'),
     );
@@ -377,10 +410,10 @@ function App() {
       setDialog('models');
       return;
     }
-    if ((!draft.trim() && !hasImages) || working || capturing || voiceActive) return;
+    if ((!text.trim() && !hasImages) || working || capturing || voiceActive) return;
     setWorking(true);
     setNotice('');
-    const input = { conversationId: chat.id, text: draft, confirmTransfer, generateImage };
+    const input = { conversationId: chat.id, text, generateImage };
     const r = await window.iamaster.command({ type: 'send', input });
     if (r.ok) {
       setState(r.state);
@@ -391,7 +424,7 @@ function App() {
     } else setNotice(r.error);
     setWorking(false);
   }
-  async function sendLocal(text: string, localModel: string) {
+  async function sendLocal(text: string, localModel: string, fromDraft = false) {
     if (currentRun || working || capturing || voiceActive || !text.trim()) return;
     setWorking(true);
     setNotice('');
@@ -402,7 +435,7 @@ function App() {
     }
     if (id) {
       const r = await command({ type: 'send', input: { conversationId: id, text, localModel } });
-      if (r.ok && text === draft) setDrafts((old) => ({ ...old, [chat?.id ?? 'unsaved']: '' }));
+      if (r.ok && fromDraft) editDraft('');
       setSelected(id);
     }
     setWorking(false);
@@ -426,12 +459,7 @@ function App() {
     }
     setWorking(false);
   }
-  async function generateLocal() {
-    if (currentRun || working || capturing || voiceActive) return;
-    if (!draft.trim() || !comfy?.models.length) {
-      setDialog('images');
-      return;
-    }
+  async function generateLocal(text: string) {
     setWorking(true);
     setNotice('');
     let id = chat?.id;
@@ -440,19 +468,15 @@ function App() {
       if (created.ok) id = created.createdId;
     }
     if (id) {
-      const input = { conversationId: id, text: draft, localImage: true };
+      const input = { conversationId: id, text, localImage: true };
       const r = await command({ type: 'send', input });
-      if (r.ok) setDrafts((old) => ({ ...old, [chat?.id ?? 'unsaved']: '' }));
+      if (r.ok) editDraft('');
       setSelected(id);
     }
     setWorking(false);
   }
   /** Cria só o cartão. O preço aparece nele, e nada é gerado sem outro clique. */
-  async function createVideo() {
-    if (!draft.trim()) {
-      setNotice('Descreva a cena na mensagem e clique de novo no botão de vídeo.');
-      return;
-    }
+  async function createVideo(prompt: string) {
     setWorking(true);
     setNotice('');
     let id = chat?.id;
@@ -461,8 +485,8 @@ function App() {
       if (created.ok) id = created.createdId;
     }
     if (id) {
-      const r = await command({ type: 'video.create', id, prompt: draft });
-      if (r.ok) setDrafts((old) => ({ ...old, [chat?.id ?? 'unsaved']: '' }));
+      const r = await command({ type: 'video.create', id, prompt });
+      if (r.ok) editDraft('');
       setSelected(id);
     }
     setWorking(false);
@@ -502,15 +526,24 @@ function App() {
   const account = full.accounts.find(
     (a) => a.id === (currentRun?.accountId ?? chat?.binding?.accountId),
   );
+  /** Conversa aberta, ou uma nova com o rascunho atual. */
+  async function ensureChat() {
+    if (chat) return chat.id;
+    const r = await command({ type: 'conversation.create' });
+    if (!r.ok || !r.createdId) return;
+    if (draft) await command({ type: 'conversation.draft', id: r.createdId, text: draft });
+    setDrafts((old) => ({ ...old, unsaved: '' }));
+    return r.createdId;
+  }
+  async function openContext() {
+    const id = await ensureChat();
+    if (!id) return;
+    setSelected(id);
+    openPanel({ project: scope, tab: 'context' });
+  }
   async function pickModel(selection: import('../shared/contracts').Selection) {
-    let id = chat?.id;
-    if (!id) {
-      const result = await command({ type: 'conversation.create' });
-      if (!result.ok || !result.createdId) return;
-      id = result.createdId;
-      if (draft) await command({ type: 'conversation.draft', id, text: draft });
-      setDrafts((old) => ({ ...old, unsaved: '' }));
-    }
+    const id = await ensureChat();
+    if (!id) return;
     const r = await command({ type: 'conversation.select', id, selection });
     if (r.ok) {
       setSelected(id);
@@ -523,6 +556,8 @@ function App() {
     setLocalOpen(true);
   }
   const opener = !messages.length && !currentRun;
+  const sendLabel =
+    mention?.tool.label ?? (chat?.model ? 'Enviar mensagem' : 'Escolher modelo antes de enviar');
   useEffect(() => {
     if (!dialog && !localOpen) return;
     if (!document.activeElement?.closest('.modal'))
@@ -701,27 +736,7 @@ function App() {
               </button>
             </>
           )}
-          <button
-            className="model-summary"
-            title="Escolher modelo e conta"
-            disabled={!!currentRun || voiceActive}
-            onClick={() => setDialog('models')}
-          >
-            {chat?.model ? <BrandIcon provider={chat.provider} model={chat.model} /> : <Sparkles />}
-            <span>{chat?.model || 'Escolher modelo'}</span>
-            <ChevronDown />
-          </button>
           {!opener && <h1>{chat?.title}</h1>}
-          {chat && (
-            <button
-              className="h-context"
-              title="Contexto ativo"
-              onClick={() => openPanel({ project: scope, tab: 'context' })}
-            >
-              <Settings2 />
-              <span>{projectName ?? 'Contexto'}</span>
-            </button>
-          )}
           {chat && (
             <details className="chat-menu" ref={menu}>
               <summary aria-label="Ações da conversa" title="Ações da conversa">
@@ -1124,21 +1139,50 @@ function App() {
             <textarea
               aria-label="Sua mensagem"
               ref={input}
-              placeholder="Escreva uma mensagem…"
-              title="Enter para enviar · Shift + Enter para nova linha"
+              placeholder="Escreva uma mensagem… Use @ para gerar imagem ou vídeo"
+              title="Enter para enviar · Shift + Enter para nova linha · @ para escolher a ferramenta"
+              {...mentions.aria}
               value={draft}
               disabled={working}
               maxLength={100000}
-              onChange={(e) => editDraft(e.target.value)}
+              onChange={(e) => {
+                editDraft(e.target.value);
+                mentions.changed(e);
+              }}
+              onSelect={mentions.moved}
               onKeyDown={(e) => {
+                if (mentions.key(e)) return;
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
-                  void send();
+                  void submit();
                 }
               }}
               rows={2}
             />
+            <MentionPanel mentions={mentions} mention={mention} />
             <div className="composer-tools">
+              <button
+                className="model-summary"
+                title="Escolher conta e modelo"
+                disabled={!!currentRun || voiceActive}
+                onClick={() => setDialog('models')}
+              >
+                {chat?.model ? (
+                  <BrandIcon provider={chat.provider} model={chat.model} />
+                ) : (
+                  <Sparkles />
+                )}
+                <span>{chat?.model || 'Escolher modelo'}</span>
+                <ChevronDown />
+              </button>
+              <button
+                className="h-context"
+                title="Contexto da conversa"
+                onClick={() => void openContext()}
+              >
+                <Settings2 />
+                <span>{projectName ?? 'Contexto'}</span>
+              </button>
               {chat && (
                 <button
                   className="icon-button"
@@ -1172,41 +1216,17 @@ function App() {
                   <button
                     className="outline-button"
                     disabled={working || capturing || voiceActive}
-                    title="Gerar imagem neste PC com o ComfyUI"
-                    onClick={() => void generateLocal()}
-                    aria-label="Gerar imagem local"
+                    title="Escolher ferramenta: imagem, vídeo ou modelo local (@)"
+                    aria-label="Escolher ferramenta"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={mentions.open}
                   >
-                    <Brush />
+                    <AtSign />
                   </button>
-                  <button
-                    className="outline-button"
-                    disabled={working || capturing || voiceActive}
-                    title="Criar vídeo no Higgsfield. O preço aparece antes de gerar."
-                    onClick={() => void createVideo()}
-                    aria-label="Criar vídeo no Higgsfield"
-                  >
-                    <Clapperboard />
-                  </button>
-                  <LocalSend
-                    models={localModelIds}
-                    disabled={!draft.trim() || working || capturing || voiceActive}
-                    send={(model) => void sendLocal(draft, model)}
-                  />
-                  {chat?.provider === 'codex' && (
-                    <button
-                      className="outline-button"
-                      disabled={!draft.trim() || working || capturing || voiceActive}
-                      title="Gerar imagem com o Codex"
-                      onClick={() => void send(false, true)}
-                      aria-label="Gerar imagem"
-                    >
-                      <ImagePlus />
-                    </button>
-                  )}
                   <button
                     className="send-button"
-                    aria-label={chat?.model ? 'Enviar mensagem' : 'Escolher modelo antes de enviar'}
-                    title={chat?.model ? 'Enviar (Enter)' : 'Escolher modelo antes de enviar'}
+                    aria-label={sendLabel}
+                    title={`${sendLabel} (Enter)`}
                     disabled={
                       (!draft.trim() &&
                         !chat?.draftMedia?.some((id) =>
@@ -1216,7 +1236,7 @@ function App() {
                       capturing ||
                       voiceActive
                     }
-                    onClick={() => void send()}
+                    onClick={() => void submit()}
                   >
                     <ArrowUp />
                   </button>
@@ -1224,7 +1244,7 @@ function App() {
               )}
             </div>
           </div>
-          {suggested.length > 1 && !currentRun && (
+          {suggested.length > 1 && !mention && !currentRun && (
             <button
               className="outline-button steps-offer"
               disabled={working || capturing || voiceActive}

@@ -45,9 +45,25 @@ O filtro **Sem censura** agrupa modelos de texto, imagem e áudio segundo a desc
 
 Para modelos já instalados, basta verificar a conexão e selecionar **Ollama · Local** na conversa. O conector usa a porta local 11434, aceita texto e não requer assinatura para conversar. Modelos de embeddings ou sem suporte a chat podem aparecer na lista e falhar ao responder. Confira a licença de cada modelo antes de usá-lo.
 
+## Conta, modelo e contexto
+
+Na barra de texto, o botão do modelo abre todas as contas juntas: Claude, Codex, Ollama e as demais. Escolha a conta e depois o modelo dela. **Automática** deixa o IAMaster escolher a conta. O botão **Contexto** fica ao lado.
+
+## Um Enter para tudo
+
+Escreva `@` na mensagem, ou clique no botão **@**, para escolher quem recebe o pedido. Depois é só apertar Enter. Exemplo: `@Vídeo Higgsfield um farol à noite`.
+
+- **Imagem ComfyUI** gera a imagem neste PC.
+- **Imagem Codex** usa a conta Codex da conversa.
+- **Vídeo Higgsfield** abre o cartão com o preço. O Enter não gasta créditos.
+- **Vídeo Flow** liga o Vídeo pelo Flow na conversa com o Claude e pede o vídeo. Ele para no preço.
+- Um modelo do Ollama recebe só aquele texto.
+
+Também vale escrever direto, como `@gerar imagem ComfyUI`. Uma linha acima do texto mostra o que o Enter vai fazer. Sem arroba, a mensagem vai para o modelo da conversa.
+
 ## Vídeo pelo Higgsfield
 
-Escreva a cena na mensagem e clique no botão de vídeo, ou peça ao modelo da conversa. O cartão permite escolher Kling, Seedance ou Veo e mostra o preço em créditos. Só o clique em **Gerar por N créditos** envia o pedido, uma vez.
+Escreva a cena com `@Vídeo Higgsfield` e aperte Enter, ou peça ao modelo da conversa. O cartão permite escolher Kling, Seedance ou Veo e mostra o preço em créditos. Só o clique em **Gerar por N créditos** envia o pedido, uma vez.
 
 - Exige o programa oficial (`npm install -g @higgsfield/cli`), login no navegador e um plano pago do Higgsfield.
 - Trocar o modelo ou uma opção consulta o preço de novo.
@@ -56,7 +72,7 @@ Escreva a cena na mensagem e clique no botão de vídeo, ou peça ao modelo da c
 
 ## Vídeo pelo Google Flow
 
-Em uma conversa com o Claude, abra **⋯ → Vídeo pelo Flow** e peça o vídeo. O Claude escreve a cena no Flow pelo seu Chrome e para quando o preço aparece. O cartão mostra **Gerar por N créditos**, e só esse clique autoriza a geração, uma vez.
+Em uma conversa com o Claude, escreva a cena com `@Vídeo Flow` e aperte Enter. A opção **⋯ → Vídeo pelo Flow** fica ligada na conversa e pode ser desligada ali. O Claude escreve a cena no Flow pelo seu Chrome e para quando o preço aparece. O cartão mostra **Gerar por N créditos**, e só esse clique autoriza a geração, uma vez.
 
 - O Chrome precisa estar aberto, com a extensão do Claude na mesma conta claude.ai usada no IAMaster, e você já dentro do Flow.
 - Nas Configurações do agente do Flow, deixe **Confirmar antes de gerar** em **Sempre**. Se não estiver, o Claude é orientado a parar sem enviar nada.
@@ -70,7 +86,7 @@ O IAMaster gera imagens pelo [ComfyUI](https://comfy.org/download) aberto neste 
 
 1. Instale o ComfyUI e coloque um modelo `.safetensors` na pasta `models/checkpoints` dele. Com 4 GB de memória de vídeo, comece por um modelo SD 1.5. SDXL funciona, mas é mais lento.
 2. Abra o ComfyUI, depois **Imagem local** na barra lateral, e clique em **Atualizar**. O IAMaster procura nas portas 8188 e 8000. Outra porta pode ser informada em **Avançado**.
-3. Escolha o modelo e o formato. Na conversa, descreva a imagem, de preferência em inglês, e clique no pincel.
+3. Escolha o modelo e o formato. Na conversa, escreva `@Imagem ComfyUI` com a descrição, de preferência em inglês, e aperte Enter.
 
 O tipo do modelo (SD 1.5 ou SDXL) define o tamanho da imagem e é detectado pelo arquivo. Se a detecção errar, escolha o tipo em **Avançado**. **Interromper** cancela somente a geração do IAMaster na fila do ComfyUI. Em placas com menos de 8 GB, o IAMaster descarrega os modelos do Ollama antes de gerar. Se havia algum carregado, também libera a memória do ComfyUI ao terminar.
 
@@ -87,7 +103,7 @@ A revisão pode devolver problemas para a etapa de execução, até o limite esc
 Com o Ollama conectado, um modelo local pode fazer parte do trabalho de duas formas:
 
 - **O modelo principal delega.** Ele pode enviar uma parte simples ao Ollama, conferir o retorno e continuar a mesma resposta. Para impedir isso em uma conversa, abra **⋯ → Ajuda do modelo local**.
-- **Você envia direto.** O seletor **Modelo local**, no campo de mensagem e abaixo de cada resposta, envia só aquele texto ao modelo escolhido. Esse envio não depende do modelo principal, da conta nem da cota dele. Se o principal ainda estiver respondendo, clique em **Interromper** antes.
+- **Você envia direto.** Escreva `@` e escolha o modelo, ou use o seletor **Modelo local** abaixo de cada resposta. Só aquele texto vai ao modelo escolhido. Esse envio não depende do modelo principal, da conta nem da cota dele. Se o principal ainda estiver respondendo, clique em **Interromper** antes.
 
 O modelo local recebe apenas o que foi enviado direto a ele nesta conversa. A resposta entra no histórico, e o modelo principal a recebe na sua próxima mensagem. **Continuar com…** prepara essa mensagem. Os modelos locais aceitam somente texto.
 

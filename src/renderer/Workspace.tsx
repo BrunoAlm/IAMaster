@@ -1,7 +1,22 @@
 import { useState } from 'react';
-import { Check, ChevronRight, Download, Search, UserRoundPlus } from 'lucide-react';
-import { BrandIcon, BrandSelect } from './Brand';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Search,
+  Shuffle,
+  UserRoundPlus,
+} from 'lucide-react';
+import { BrandIcon } from './Brand';
 import type { Account, Conversation, Selection } from '../shared/contracts';
+
+const providers = {
+  codex: 'Codex',
+  claude: 'Claude',
+  ollama: 'Ollama · Local',
+  comfyui: 'ComfyUI',
+};
 
 export function Mark() {
   return (
@@ -60,71 +75,108 @@ export function ModelPicker({
   local: () => void;
 }) {
   const [query, setQuery] = useState('');
-  const [account, setAccount] = useState(
-    accounts.find((a) => a.id === chat?.accountId && a.connected)?.id ?? '',
-  );
+  /** null: escolhendo a conta. Vazio: conta automática. */
+  const [account, setAccount] = useState<string | null>(null);
   const connected = accounts.filter((a) => a.connected);
-  const choices = connected
-    .filter((a) => !account || a.id === account)
-    .flatMap((a) => a.models.map((m) => ({ provider: a.provider, ...m })))
-    .filter((m, i, all) => all.findIndex((n) => n.provider === m.provider && n.id === m.id) === i)
-    .filter((m) =>
-      [m.name, m.id, m.provider].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
-    );
+  const open = connected.find((a) => a.id === account);
+  const search = query.trim().toLowerCase();
+  // Na lista de contas, a busca encontra modelos de todas elas.
+  const choices = (open ? [open] : connected)
+    .flatMap((a) =>
+      a.models.map((m) => ({
+        ...m,
+        provider: a.provider,
+        accountId: account === '' ? null : a.id,
+        owner: account === '' ? providers[a.provider] : a.name,
+      })),
+    )
+    .filter(
+      (m, i, all) =>
+        account !== '' || all.findIndex((n) => n.provider === m.provider && n.id === m.id) === i,
+    )
+    .filter((m) => [m.name, m.id, m.owner, m.provider].join(' ').toLowerCase().includes(search));
+  const choose = (id: string | null) => {
+    setAccount(id);
+    setQuery('');
+  };
+  const current = (id: string | null) => !!chat?.model && chat.accountId === id;
   return (
     <>
       {connected.length > 0 && (
-        <>
-          <label className="search">
-            <Search />
-            <input
-              autoFocus
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar modelo ou provedor"
-              aria-label="Buscar modelo ou provedor"
-            />
-          </label>
-          <label className="route">
-            Conta
-            <BrandSelect
-              value={account}
-              pick={setAccount}
-              options={[
-                { value: '', label: 'Automática' },
-                ...connected.map((a) => ({ value: a.id, label: a.name, provider: a.provider })),
-              ]}
-            />
-          </label>
-        </>
+        <label className="search">
+          <Search />
+          <input
+            key={account}
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Buscar modelo"
+            aria-label="Buscar modelo"
+          />
+        </label>
+      )}
+      {account !== null && (
+        <button className="picker-back" onClick={() => choose(null)}>
+          <ChevronLeft />
+          {open && <BrandIcon provider={open.provider} />}
+          {open?.name ?? 'Conta automática'}
+          <small>Trocar conta</small>
+        </button>
       )}
       <div className="choices">
-        {choices.map((m) => (
-          <button
-            key={m.provider + m.id}
-            onClick={() => pick({ provider: m.provider, model: m.id, accountId: account || null })}
-          >
-            <BrandIcon provider={m.provider} model={m.id} />
-            <span>
-              {m.name}
-              <small>
-                {
-                  {
-                    codex: 'Codex',
-                    claude: 'Claude',
-                    ollama: 'Ollama · Local',
-                    comfyui: 'ComfyUI',
-                  }[m.provider]
-                }
-                {m.id !== m.name ? ' · ' + m.id : ''}
-              </small>
-            </span>
-            {m.provider === chat?.provider && m.id === chat.model ? <Check /> : <ChevronRight />}
-          </button>
-        ))}
-        {!choices.length && (
+        {account === null && !search ? (
+          <>
+            {connected.map((a) => (
+              <button key={a.id} onClick={() => choose(a.id)}>
+                <BrandIcon provider={a.provider} />
+                <span>
+                  {a.name}
+                  <small>
+                    {[
+                      providers[a.provider],
+                      `${a.models.length} ${a.models.length === 1 ? 'modelo' : 'modelos'}`,
+                      current(a.id) && chat?.model,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </small>
+                </span>
+                {current(a.id) ? <Check /> : <ChevronRight />}
+              </button>
+            ))}
+            {connected.length > 1 && (
+              <button onClick={() => choose('')}>
+                <Shuffle />
+                <span>
+                  Automática
+                  <small>O IAMaster escolhe a conta do modelo</small>
+                </span>
+                {current(null) ? <Check /> : <ChevronRight />}
+              </button>
+            )}
+          </>
+        ) : (
+          choices.map((m) => (
+            <button
+              key={`${m.accountId ?? m.provider} ${m.id}`}
+              onClick={() => pick({ provider: m.provider, model: m.id, accountId: m.accountId })}
+            >
+              <BrandIcon provider={m.provider} model={m.id} />
+              <span>
+                {m.name}
+                <small>
+                  {[!open && m.owner, m.id !== m.name && m.id].filter(Boolean).join(' · ')}
+                </small>
+              </span>
+              {m.provider === chat?.provider && m.id === chat.model && current(m.accountId) && (
+                <Check />
+              )}
+            </button>
+          ))
+        )}
+        {(connected.length ? (account !== null || search) && !choices.length : true) && (
           <p>
-            {query
+            {connected.length
               ? 'Nenhum modelo encontrado.'
               : 'Conecte uma conta ou instale um modelo local para começar.'}
           </p>

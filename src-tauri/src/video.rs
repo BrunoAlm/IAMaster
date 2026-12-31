@@ -18,7 +18,7 @@ pub(super) fn attach(answer: &mut Message) -> bool {
     let Some(raw) = last.trim().strip_prefix(higgsfield::MARK) else { return false };
     let card = raw.strip_suffix("]]").and_then(|raw| serde_json::from_str::<Request>(raw).ok())
         .and_then(|r| higgsfield::card(&r.pedido, r.modelo.as_deref(), Default::default()).ok());
-    let note = if card.is_some() { "Escolha as opções e confira o preço antes de gerar." } else { "Não consegui montar o cartão do vídeo. Escreva a cena e use o botão de vídeo." };
+    let note = if card.is_some() { "Escolha as opções e confira o preço antes de gerar." } else { "Não consegui montar o cartão do vídeo. Escreva a cena com @Vídeo Higgsfield e envie." };
     answer.text = if body.trim().is_empty() || card.is_none() { format!("{}\n{note}", body.trim()).trim().to_owned() } else { body.trim().to_owned() };
     answer.video = card.map(Box::new);
     answer.video.is_some()
