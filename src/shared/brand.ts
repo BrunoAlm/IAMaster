@@ -1,6 +1,16 @@
 import type { Provider } from './contracts.js';
 
-export type Brand = Provider | 'qwen' | 'meta' | 'mistral' | 'gemma' | 'deepseek';
+export type Brand =
+  | Provider
+  | 'qwen'
+  | 'meta'
+  | 'mistral'
+  | 'gemma'
+  | 'deepseek'
+  | 'higgsfield'
+  | 'kling'
+  | 'bytedance'
+  | 'google';
 const families: [RegExp, Brand][] = [
   [/^(qwen|qwq)/, 'qwen'],
   [/^(code)?llama/, 'meta'],

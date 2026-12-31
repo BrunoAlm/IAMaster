@@ -22,6 +22,7 @@ import { applyTheme } from './theme';
 import { DialogHeader, ThemeSetting, Status } from './Controls';
 import { ModelFolder } from './ModelFolder';
 import { BrandIcon, BrandSelect } from './Brand';
+import { VideoCard } from './VideoCard';
 import { StepsEditor, StepsStatus } from './Steps';
 import { readableMark, splitSteps } from '../shared/steps';
 import { desktop, mediaCommand } from './desktop';
@@ -441,6 +442,26 @@ function App() {
     if (id) {
       const input = { conversationId: id, text: draft, localImage: true };
       const r = await command({ type: 'send', input });
+      if (r.ok) setDrafts((old) => ({ ...old, [chat?.id ?? 'unsaved']: '' }));
+      setSelected(id);
+    }
+    setWorking(false);
+  }
+  /** Cria só o cartão. O preço aparece nele, e nada é gerado sem outro clique. */
+  async function createVideo() {
+    if (!draft.trim()) {
+      setNotice('Descreva a cena na mensagem e clique de novo no botão de vídeo.');
+      return;
+    }
+    setWorking(true);
+    setNotice('');
+    let id = chat?.id;
+    if (!id) {
+      const created = await command({ type: 'conversation.create' });
+      if (created.ok) id = created.createdId;
+    }
+    if (id) {
+      const r = await command({ type: 'video.create', id, prompt: draft });
       if (r.ok) setDrafts((old) => ({ ...old, [chat?.id ?? 'unsaved']: '' }));
       setSelected(id);
     }
@@ -874,7 +895,10 @@ function App() {
                               ? userQuestion(m.text)
                               : run?.step
                                 ? readableMark(m.text)
-                                : m.text.replace(/(?:^|\n)\[\[(?:criar-pasta:|flow)[^\n]*$/, '')
+                                : m.text.replace(
+                                    /(?:^|\n)\[\[(?:criar-pasta:|higgsfield:|flow)[^\n]*$/,
+                                    '',
+                                  )
                           }
                         />
                       ) : (
@@ -892,6 +916,7 @@ function App() {
                               : 'Sem resposta textual.'}
                         </span>
                       )}
+                      {m.video && <VideoCard message={m} command={command} />}
                       {m.googleFlow && (
                         <GoogleFlowCard
                           message={m}
@@ -1152,6 +1177,15 @@ function App() {
                     aria-label="Gerar imagem local"
                   >
                     <Brush />
+                  </button>
+                  <button
+                    className="outline-button"
+                    disabled={working || capturing || voiceActive}
+                    title="Criar vídeo no Higgsfield. O preço aparece antes de gerar."
+                    onClick={() => void createVideo()}
+                    aria-label="Criar vídeo no Higgsfield"
+                  >
+                    <Clapperboard />
                   </button>
                   <LocalSend
                     models={localModelIds}

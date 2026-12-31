@@ -239,7 +239,28 @@ pub struct Message {
     #[serde(default)]
     pub speech: Option<SpeechOutput>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<Box<VideoCard>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub google_flow: Option<Box<GoogleFlowCard>>,
+}
+/// Pedido de vídeo no Higgsfield. `cost` só vale para o modelo e as opções gravados aqui.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VideoCard {
+    pub prompt: String,
+    pub model: String,
+    pub options: std::collections::BTreeMap<String, String>,
+    /// ready, pricing, sending, uncertain, checking, missing, generating, completed ou failed.
+    pub status: String,
+    pub cost: Option<f64>,
+    pub job: Option<String>,
+    /// Pedidos anteriores deste cartão.
+    pub past: Vec<String>,
+    pub file: Option<String>,
+    pub error: Option<String>,
+    pub note: Option<String>,
+    /// "install" ou "login".
+    pub needs: Option<String>,
 }
 /// Vídeo preparado no Google Flow, à espera do clique do usuário.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -513,6 +534,14 @@ pub enum Command {
     VoicePlayed { id: String, #[serde(rename = "turnId")] turn_id: String, index: u32 },
     #[serde(rename = "diagnostics")]
     Diagnostics,
+    #[serde(rename = "video.create")]
+    CreateVideo { id: String, prompt: String },
+    #[serde(rename = "video.price")]
+    PriceVideo { id: String, model: String, options: std::collections::BTreeMap<String, String> },
+    #[serde(rename = "video.generate")]
+    GenerateVideo { id: String, cost: f64 },
+    #[serde(rename = "video.check")]
+    CheckVideo { id: String },
     #[serde(rename = "conversation.googleFlow")]
     GoogleFlow { id: String, enabled: bool },
     #[serde(rename = "googleFlow.generate")]

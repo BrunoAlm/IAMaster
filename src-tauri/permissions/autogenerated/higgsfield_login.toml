@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-higgsfield-login"
+description = "Enables the higgsfield_login command without any pre-configured scope."
+commands.allow = ["higgsfield_login"]
+
+[[permission]]
+identifier = "deny-higgsfield-login"
+description = "Denies the higgsfield_login command without any pre-configured scope."
+commands.deny = ["higgsfield_login"]
