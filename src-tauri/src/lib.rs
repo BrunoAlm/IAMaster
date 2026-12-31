@@ -157,6 +157,13 @@ pub fn run() {
         .expect("Não foi possível iniciar IAMaster")
         .run(|handle, event| {
             if let tauri::RunEvent::ExitRequested { .. } = event {
+                // Às vezes o encerramento trava depois que a janela some e o processo ficava preso, sem janela.
+                #[cfg(windows)]
+                std::thread::spawn(|| {
+                    use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    let _ = unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+                });
                 if let Some(core) = handle.try_state::<core::Handle>() {
                     let _ = core.tx.try_send(core::Event::Stop);
                 }
