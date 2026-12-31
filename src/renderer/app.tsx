@@ -1,5 +1,6 @@
 import { version } from '../../package.json';
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { isBlank, savedChats } from '../shared/blank';
 import { userQuestion } from '../shared/guide';
 import { LocalModels } from './LocalModels';
 import { LocalImages } from './LocalImages';
@@ -260,7 +261,7 @@ function App() {
           setState(r.state);
           if (!initial.current) {
             initial.current = true;
-            setSelected(r.state.conversations.at(-1)?.id ?? null);
+            setSelected(savedChats(r.state).at(-1)?.id ?? null);
           }
         }
       });
@@ -342,6 +343,13 @@ function App() {
     if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [selected]);
   async function newChat() {
+    // A conversa aberta ainda está vazia: ela já é a nova conversa.
+    if (chat && !chat.workspace?.project && !draft.trim() && isBlank(state, chat)) {
+      setSearch('');
+      setNotice('');
+      requestAnimationFrame(() => input.current?.focus());
+      return;
+    }
     const r = await command({ type: 'conversation.create' });
     if (r.ok && r.createdId) {
       if (chat?.model)
@@ -487,7 +495,7 @@ function App() {
     }
     setWorking(false);
   }
-  const filtered = [...state.conversations]
+  const filtered = savedChats(state)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .filter(
       (c) =>
@@ -803,7 +811,7 @@ function App() {
                   onClick={() => {
                     if (window.confirm('Excluir esta conversa e seu histórico local?'))
                       void command({ type: 'conversation.delete', id: chat.id }).then((r) => {
-                        if (r.ok) setSelected(r.state.conversations.at(-1)?.id ?? null);
+                        if (r.ok) setSelected(savedChats(r.state).at(-1)?.id ?? null);
                       });
                   }}
                 >

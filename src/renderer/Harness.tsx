@@ -26,6 +26,7 @@ import type {
   MediaCommand,
   Reply,
 } from '../shared/contracts';
+import { isBlank, savedChats } from '../shared/blank';
 import { readMedia } from './desktop';
 import { BrandSelect } from './Brand';
 import { TeamEditor, Task, ToolBox } from './HarnessActions';
@@ -154,7 +155,7 @@ export function ProjectRail({ state, go, select }: Pick<Props, 'state' | 'go' | 
               {t === 'memory' ? 'Harness' : labels[t]}
             </button>
           ))}
-          {state.conversations
+          {savedChats(state)
             .filter((c) => c.workspace?.project === p.id)
             .map((c) => (
               <button key={c.id} className="chat-item" onClick={() => select(c.id)}>
@@ -502,6 +503,8 @@ export function Harness({ loc, state, chat, command, go, select }: Props & { loc
   const [list, layout] = useState(false);
   const [objective, objectiveText] = useState('');
   const chats = state.conversations.filter((c) => (c.workspace?.project ?? '') === project);
+  const listed = chats.filter((c) => !isBlank(state, c));
+  const loose = savedChats(state).filter((c) => !c.workspace?.project);
   const active = chat && chats.some((c) => c.id === chat.id) ? chat : undefined;
   const nav = (t: Tab, p = project, item?: Entry) => {
     if (t === tab && p === project && !item) {
@@ -562,6 +565,11 @@ export function Harness({ loc, state, chat, command, go, select }: Props & { loc
     nav('conversations', p);
   }
   async function start() {
+    // A conversa aberta neste projeto ainda está vazia: ela já é a nova conversa.
+    if (active && isBlank(state, active)) {
+      select(active.id);
+      return;
+    }
     const r = await command({ type: 'conversation.create' });
     if (!r.ok) throw Error(r.error);
     const id = r.createdId!;
@@ -1168,7 +1176,7 @@ export function Harness({ loc, state, chat, command, go, select }: Props & { loc
 
                 {tab === 'conversations' ? (
                   <>
-                    {state.conversations.some((c) => !c.workspace?.project) && (
+                    {loose.length > 0 && (
                       <select
                         aria-label="Vincular conversa"
                         value=""
@@ -1178,16 +1186,14 @@ export function Harness({ loc, state, chat, command, go, select }: Props & { loc
                         }}
                       >
                         <option value="">Vincular conversa avulsa…</option>
-                        {state.conversations
-                          .filter((c) => !c.workspace?.project)
-                          .map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.title}
-                            </option>
-                          ))}
+                        {loose.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.title}
+                          </option>
+                        ))}
                       </select>
                     )}
-                    {chats
+                    {listed
                       .filter((c) => c.title.toLowerCase().includes(q))
                       .map((c) => (
                         <div key={c.id} className="h-card">
@@ -1203,7 +1209,7 @@ export function Harness({ loc, state, chat, command, go, select }: Props & { loc
                           </button>
                         </div>
                       ))}
-                    {!chats.length && (
+                    {!listed.length && (
                       <p>
                         Comece uma conversa ou vincule uma existente. As páginas e os assets ficam
                         no projeto.

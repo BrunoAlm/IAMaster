@@ -157,6 +157,27 @@ impl Store {
             .map_err(db_error)?;
         Ok(())
     }
+    /// Remove conversas criadas e nunca usadas. Mesma regra de `src/shared/blank.ts`.
+    pub fn drop_blank_chats(&self) -> Result<(), String> {
+        self.transaction(|| {
+            let state = self.state()?;
+            for c in state.conversations.iter().filter(|c| {
+                c.title == "Nova conversa"
+                    && c.draft.trim().is_empty()
+                    && c.draft_media.is_empty()
+                    && c.flow.is_none()
+                    && c.workspace.pins.is_empty()
+                    && c.workspace.task.is_empty()
+                    && !state.messages.iter().any(|m| m.conversation_id == c.id)
+                    && !state.runs.iter().any(|r| r.conversation_id == c.id)
+                    && !state.voice_sessions.iter().any(|v| v.conversation_id == c.id)
+                    && !state.entries.iter().any(|e| e.origin == c.id)
+            }) {
+                self.delete_chat(&c.id)?;
+            }
+            Ok(())
+        })
+    }
     pub fn transaction<T>(&self, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         self.db.execute_batch("BEGIN IMMEDIATE").map_err(db_error)?;
         match f() {
