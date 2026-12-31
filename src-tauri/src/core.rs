@@ -2534,7 +2534,7 @@ mod tests {
         assert!(local(&mut f.core).unwrap_err().contains("Configure"));
         let id = f.core.command(Command::CreateAccount { input: NewAccount { provider: Provider::Comfyui, name: "ComfyUI".into() } }).unwrap().unwrap();
         let invalid = ImageSettings { steps: 500, ..Default::default() };
-        let patch = |image| AccountPatch { paused: None, priority: None, group: None, manual_model: None, image: Some(image) };
+        let patch = |image| AccountPatch { name: None, paused: None, priority: None, group: None, manual_model: None, image: Some(image) };
         assert!(f.core.command(Command::PatchAccount { id: id.clone(), patch: patch(invalid) }).is_err());
         f.core.command(Command::PatchAccount { id: id.clone(), patch: patch(ImageSettings { checkpoint: "sd15.safetensors".into(), ..Default::default() }) }).unwrap();
 
