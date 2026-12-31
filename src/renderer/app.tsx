@@ -18,6 +18,7 @@ import './theme.css';
 import './style.css';
 import { applyTheme } from './theme';
 import { DialogHeader, ThemeSetting, Status } from './Controls';
+import { ModelFolder } from './ModelFolder';
 import { desktop, mediaCommand } from './desktop';
 import {
   importImages,
@@ -836,7 +837,11 @@ function App() {
                             : run?.status === 'running'
                               ? run.localImage
                                 ? 'Gerando imagem neste PC…'
-                                : 'Pensando…'
+                                : a?.provider === 'ollama' && !run.reportedModel
+                                  ? a.problem
+                                    ? 'Abrindo o Ollama… A primeira resposta pode demorar alguns minutos.'
+                                    : 'Carregando o modelo local. A primeira resposta pode demorar alguns minutos.'
+                                  : 'Pensando…'
                               : 'Sem resposta textual.'}
                         </span>
                       )}
@@ -1306,6 +1311,7 @@ function App() {
                 {settings === 'Geral' ? (
                   <>
                     <ThemeSetting />
+                    <ModelFolder />
                     <p>Conversas e rascunhos ficam salvos neste dispositivo.</p>
                   </>
                 ) : settings === 'Áudio e voz' ? (
@@ -1408,7 +1414,13 @@ function AccountCard({
             {a.plan ? ` · ${a.plan}` : ''}
           </small>
         </div>
-        <Status active={a.connected}>{a.connected ? 'Conectada' : 'Desconectada'}</Status>
+        <Status active={a.connected}>
+          {a.connected
+            ? a.provider === 'ollama' && a.problem
+              ? 'Fechado, abre ao usar'
+              : 'Conectada'
+            : 'Desconectada'}
+        </Status>
       </div>
       {a.identity && <div className="account-identity">{a.identity}</div>}
       {a.group && <div className="group-label">Grupo manual: {a.group}</div>}

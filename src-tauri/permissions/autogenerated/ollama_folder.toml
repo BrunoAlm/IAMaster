@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ollama-folder"
+description = "Enables the ollama_folder command without any pre-configured scope."
+commands.allow = ["ollama_folder"]
+
+[[permission]]
+identifier = "deny-ollama-folder"
+description = "Denies the ollama_folder command without any pre-configured scope."
+commands.deny = ["ollama_folder"]

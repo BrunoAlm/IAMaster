@@ -15,6 +15,64 @@ fn client(seconds: u64) -> Result<reqwest::Client, String> {
         .build()
         .map_err(|_| OFFLINE.into())
 }
+pub const CLOSED: &str = "Ollama fechado. O IAMaster abre quando você usar um modelo local.";
+/// Aplicativo do Ollama no local de instalação padrão. `ollama serve` ignoraria a pasta definida nele.
+fn app() -> Option<PathBuf> {
+    let path = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Programs/Ollama/ollama app.exe");
+    path.is_file().then_some(path)
+}
+pub fn installed() -> bool { app().is_some() }
+#[cfg(windows)]
+fn registry(root: windows::Win32::System::Registry::HKEY, key: &str, name: &str) -> Option<String> {
+    use windows::{core::HSTRING, Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ}};
+    let mut buffer = vec![0u16; 32768];
+    let mut bytes = (buffer.len() * 2) as u32;
+    // RRF_RT_REG_SZ também aceita REG_EXPAND_SZ, já expandido.
+    unsafe { RegGetValueW(root, &HSTRING::from(key), &HSTRING::from(name), RRF_RT_REG_SZ, None, Some(buffer.as_mut_ptr().cast()), Some(&mut bytes)) }.ok().ok()?;
+    let text = String::from_utf16_lossy(&buffer[..bytes as usize / 2]);
+    Some(text.trim_end_matches('\0').to_string()).filter(|s| !s.is_empty())
+}
+/// Pasta dos modelos configurada agora. A variável herdada pelo IAMaster pode estar desatualizada.
+fn models_folder() -> Option<String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+        registry(HKEY_CURRENT_USER, "Environment", "OLLAMA_MODELS")
+            .or_else(|| registry(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment", "OLLAMA_MODELS"))
+    }
+    #[cfg(not(windows))]
+    None
+}
+fn launcher(app: PathBuf, folder: Option<String>) -> std::process::Command {
+    let mut command = std::process::Command::new(app);
+    command.arg("hidden").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    match folder {
+        Some(folder) => command.env("OLLAMA_MODELS", folder),
+        None => command.env_remove("OLLAMA_MODELS"),
+    };
+    command
+}
+/// Abre o Ollama em segundo plano, só quando um modelo local vai ser usado. Não o fecha depois.
+async fn wake() -> Result<(), String> {
+    static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = OPENING.lock().await;
+    open(BASE, app(), Duration::from_secs(30)).await
+}
+async fn open(base: &str, app: Option<PathBuf>, wait: Duration) -> Result<(), String> {
+    let client = client(4)?;
+    let ready = || async { client.get(format!("{base}/version")).send().await.is_ok_and(|r| r.status().is_success()) };
+    if ready().await { return Ok(()); }
+    let app = app.ok_or("Ollama não encontrado. Instale ou abra o Ollama e tente novamente.")?;
+    launcher(app, models_folder())
+        .spawn()
+        .map_err(|_| "Não foi possível abrir o Ollama. Abra pelo menu Iniciar e tente novamente.")?;
+    let limit = tokio::time::Instant::now() + wait;
+    while tokio::time::Instant::now() < limit {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if ready().await { return Ok(()); }
+    }
+    Err("O Ollama não ficou pronto a tempo. Confira o ícone dele perto do relógio e tente novamente.".into())
+}
 fn local(v: &Value) -> bool {
     v["remote_model"].is_null()
         && v["remote_host"].is_null()
@@ -134,10 +192,28 @@ fn allowed(id: &str) -> bool {
     .expect("catálogo local");
     catalog.iter().any(|v| v["id"] == id)
 }
+/// Pasta que o Ollama usa agora, lida do caminho de um modelo. Sem modelo ou fechado, não há como saber.
+pub async fn folder() -> Option<String> {
+    let model = refresh().await.ok()?.models.into_iter().next()?.id;
+    let reply = client(10).ok()?.post(format!("{BASE}/show")).body(json!({"model":model}).to_string()).send().await.ok()?;
+    let data: Value = serde_json::from_slice(&reply.bytes().await.ok()?).ok()?;
+    models_dir(data["modelfile"].as_str()?)
+}
+fn models_dir(modelfile: &str) -> Option<String> {
+    modelfile.lines().filter_map(|l| l.strip_prefix("FROM "))
+        .find_map(|p| p.trim().trim_matches('"').rsplit_once("\\blobs\\").map(|(dir, _)| dir.to_owned()))
+}
+#[test]
+fn reads_the_folder_in_use() {
+    assert_eq!(models_dir("# FROM qwen\n\nFROM D:\\Meus modelos\\blobs\\sha256-1\nTEMPLATE x").as_deref(), Some("D:\\Meus modelos"));
+    assert_eq!(models_dir("FROM qwen"), None);
+}
+
 pub async fn pull(model: &str, progress: impl Fn(String)) -> Result<(), String> {
     if !allowed(model) {
         crate::catalog::ollama_size(model.to_owned()).await?;
     }
+    wake().await?;
     stream("pull", json!({"model":model,"stream":true}), 14400, |v| {
         let status = v["status"].as_str().unwrap_or_default();
         if let Some(total) = v["total"].as_u64().filter(|t| *t > 0) {
@@ -220,26 +296,29 @@ async fn round(turn: &Turn, messages: &[Value], use_tools: bool) -> Result<(Stri
     Ok(result)
 }
 
+/// O contexto do PC vai como mensagem de sistema: colado no pedido, modelos pequenos respondiam a ele.
+/// Sem ferramentas ele seria falso e atrasaria a resposta, então vão só o histórico e o pedido.
+fn conversation(turn: &Turn, use_tools: bool) -> Result<Vec<Value>, String> {
+    let mut messages = Vec::new();
+    let mut prompt = Vec::new();
+    for part in &turn.parts {
+        match part {
+            TurnPart::Text(s) => prompt.push(s.as_str()),
+            TurnPart::Context(s) => if use_tools { messages.push(json!({"role":"system","content":s})) },
+            TurnPart::Image { .. } => return Err("O chat local aceita apenas texto.".into()),
+        }
+    }
+    messages.extend(turn.local_history.iter().map(|m| json!({"role":m.role,"content":m.text})));
+    messages.push(json!({"role":"user","content":prompt.join("\n\n")}));
+    Ok(messages)
+}
 pub async fn chat(turn: Turn) -> Result<(), String> {
     let run = async {
+        wake().await?;
         if !refresh().await?.models.iter().any(|m| m.id == turn.model) {
             return Err("Modelo local indisponível. Atualize a conexão.".into());
         }
-        let prompt = turn
-            .parts
-            .iter()
-            .map(|p| match p {
-                TurnPart::Text(s) => Ok(s.as_str()),
-                _ => Err("O chat local aceita apenas texto."),
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .join("\n\n");
-        let mut messages: Vec<Value> = turn
-            .local_history
-            .iter()
-            .map(|m| json!({"role":m.role,"content":m.text}))
-            .collect();
-        messages.push(json!({"role":"user","content":prompt}));
+        let mut messages = conversation(&turn, true)?;
         turn.emit(Update::Session(String::new())).await?;
         let mut use_tools = true;
         let mut answered = false;
@@ -247,7 +326,7 @@ pub async fn chat(turn: Turn) -> Result<(), String> {
             let (content, calls) = match round(&turn, &messages, use_tools).await {
                 Err(error) if use_tools && no_tool_support(&error) => {
                     use_tools = false;
-                    turn.emit(Update::Text("_Este modelo local não usa ferramentas; respondo apenas em texto._\n\n".into())).await?;
+                    messages = conversation(&turn, false)?;
                     continue;
                 }
                 other => other?,
@@ -283,6 +362,60 @@ mod tests {
     fn detects_models_without_tools() {
         assert!(no_tool_support("Ollama: registry.ollama.ai/library/gemma3:4b does not support tools"));
         assert!(!no_tool_support("Ollama: model not found"));
+    }
+    #[test]
+    fn only_models_with_tools_receive_the_pc_context() {
+        let (updates, _rx) = mpsc::channel(1);
+        let history = |role: &str, text: &str| Message {
+            id: "m".into(), conversation_id: "c".into(), role: role.into(), text: text.into(), created_at: 0,
+            run_id: None, media_ids: vec![], speech: None,
+        };
+        let turn = Turn {
+            model: "x".into(), generate_image: false, image: None, web: false, binding: None, updates, cancel: Default::default(),
+            parts: vec![TurnPart::Context("PC".into()), TurnPart::Text("Pedido".into())],
+            local_history: vec![history("user", "Antes"), history("assistant", "Resposta")],
+        };
+        let plain = conversation(&turn, false).unwrap();
+        assert_eq!(plain, vec![json!({"role":"user","content":"Antes"}), json!({"role":"assistant","content":"Resposta"}), json!({"role":"user","content":"Pedido"})]);
+        let full = conversation(&turn, true).unwrap();
+        assert_eq!(full[0], json!({"role":"system","content":"PC"}));
+        assert_eq!(full[1..], plain[..]);
+    }
+    #[tokio::test]
+    async fn opens_only_when_closed_and_explains_failures() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut socket, _) = listener.accept().unwrap();
+            let _ = socket.read(&mut [0; 1024]);
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+        });
+        // Já aberto: não procura nem executa o aplicativo.
+        assert!(open(&base, None, Duration::ZERO).await.is_ok());
+        server.join().unwrap();
+        assert!(open(&base, None, Duration::ZERO).await.unwrap_err().contains("não encontrado"));
+        let missing = Some(PathBuf::from("Z:/nao-existe/ollama app.exe"));
+        assert!(open(&base, missing, Duration::ZERO).await.unwrap_err().contains("menu Iniciar"));
+    }
+    #[test]
+    fn opens_with_the_current_models_folder() {
+        let folder = |value: Option<&str>| {
+            let command = launcher("ollama app.exe".into(), value.map(Into::into));
+            let found = command.get_envs().find(|(name, _)| *name == "OLLAMA_MODELS").map(|(_, v)| v.map(|v| v.to_os_string()));
+            found
+        };
+        assert_eq!(folder(Some(r"D:\Modelos")), Some(Some(r"D:\Modelos".into())));
+        // Sem pasta configurada, a variável herdada é removida.
+        assert_eq!(folder(None), Some(None));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn reads_text_from_the_registry() {
+        use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+        let key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        assert!(registry(HKEY_LOCAL_MACHINE, key, "SystemRoot").unwrap().to_lowercase().contains("windows"));
+        assert!(registry(HKEY_LOCAL_MACHINE, key, "IAMasterInexistente").is_none());
     }
     #[test]
     fn skip_remote() {
