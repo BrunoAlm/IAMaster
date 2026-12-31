@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import type { State, Entry, Reply, Command } from '../shared/contracts';
 import type { Dispatch } from './Harness';
+import { BrandSelect } from './Brand';
 import { fresh, running, runTeam, type Step } from './teamRunner';
 
 export function TeamEditor({
@@ -37,22 +38,21 @@ export function TeamEditor({
       ))}
       <label>
         Adicionar papel (até oito etapas)
-        <select
+        <BrandSelect
           disabled={steps.length >= 8}
           value=""
-          onChange={(ev) => extra({ steps: [...steps, ev.target.value] })}
-        >
-          <option value="" disabled>
-            Agentes com modelo preferido
-          </option>
-          {agents
-            .filter((a) => a.extra?.route)
-            .map((a) => (
-              <option value={a.id} key={a.id}>
-                {a.title}
-              </option>
-            ))}
-        </select>
+          pick={(id) => extra({ steps: [...steps, id] })}
+          options={[
+            { value: '', label: 'Agentes com modelo preferido', disabled: true },
+            ...agents
+              .filter((a) => a.extra?.route)
+              .map((a) => {
+                const [account, model] = JSON.parse(a.extra!.route) as string[];
+                const provider = state.accounts.find((c) => c.id === account)?.provider;
+                return { value: a.id, label: a.title, provider, model };
+              }),
+          ]}
+        />
       </label>
       <small>
         Configure o modelo preferido em cada agente. Chamadas da mesma conta ou do mesmo grupo
