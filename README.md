@@ -50,6 +50,7 @@ Para modelos já instalados, basta verificar a conexão e selecionar **Ollama ·
 Em uma conversa com o Claude, abra **⋯ → Vídeo pelo Flow** e peça o vídeo. O Claude escreve a cena no Flow pelo seu Chrome e para quando o preço aparece. O cartão mostra **Gerar por N créditos**, e só esse clique autoriza a geração, uma vez.
 
 - O Chrome precisa estar aberto, com a extensão do Claude na mesma conta claude.ai usada no IAMaster, e você já dentro do Flow.
+- Nas Configurações do agente do Flow, deixe **Confirmar antes de gerar** em **Sempre**. Se não estiver, o Claude é orientado a parar sem enviar nada.
 - A parada no preço é uma orientação ao Claude, não um bloqueio. Ele pode errar, então acompanhe no Chrome.
 - Se a resposta se perder depois do clique, o IAMaster avisa que não sabe se houve cobrança e não tenta de novo.
 - O vídeo é copiado de Downloads para `Vídeos\IAMaster\Flow`. O original fica.

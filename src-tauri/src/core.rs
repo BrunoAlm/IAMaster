@@ -3141,7 +3141,7 @@ mod tests {
         c.provider = Provider::Claude; core.store.save_chat(&c).unwrap();
         core.command(Command::GoogleFlow { id: c.id.clone(), enabled: true }).unwrap();
         let blank = |text: &str, at: i64| Message { id: id(), conversation_id: c.id.clone(), role: "assistant".into(), text: text.into(), created_at: at, run_id: None, media_ids: vec![], speech: None, google_flow: None };
-        let priced = "Cena pronta.\n[[flow:{\"cena\":\"Café\",\"modelo\":\"Veo\",\"duracao\":\"3 s\",\"resolucao\":\"720p\",\"creditos\":9,\"pagina\":\"https://labs.google/fx/tools/flow/project/x\"}]]";
+        let priced = "Cena pronta.\n[[flow:{\"cena\":\"Café\",\"modelo\":\"Veo\",\"duracao\":\"3 s\",\"resolucao\":\"720p\",\"creditos\":9,\"pagina\":\"https://flow.google.com/project/x\"}]]";
         let mut at = now();
         let mut card = |core: &mut Core| {
             at += 1000;
