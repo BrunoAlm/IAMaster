@@ -157,7 +157,7 @@ impl Client {
             let mut content = Vec::new();
             for part in &turn.parts {
                 match part {
-                    TurnPart::Text(text) => content.push(json!({"type":"text","text":text})),
+                    TurnPart::Text(text) | TurnPart::Context(text) => content.push(json!({"type":"text","text":text})),
                     TurnPart::Image { path, mime } => {
                         let path = path.clone();
                         let data = tokio::task::spawn_blocking(move || {
