@@ -776,7 +776,9 @@ function App() {
                               ? run.localImage
                                 ? 'Gerando imagem neste PC…'
                                 : a?.provider === 'ollama' && !run.reportedModel
-                                  ? 'Carregando o modelo local. A primeira resposta pode demorar alguns minutos.'
+                                  ? a.problem
+                                    ? 'Abrindo o Ollama… A primeira resposta pode demorar alguns minutos.'
+                                    : 'Carregando o modelo local. A primeira resposta pode demorar alguns minutos.'
                                   : 'Pensando…'
                               : 'Sem resposta textual.'}
                         </span>
@@ -1317,7 +1319,13 @@ function AccountCard({
             {a.plan ? ` · ${a.plan}` : ''}
           </small>
         </div>
-        <Status active={a.connected}>{a.connected ? 'Conectada' : 'Desconectada'}</Status>
+        <Status active={a.connected}>
+          {a.connected
+            ? a.provider === 'ollama' && a.problem
+              ? 'Fechado, abre ao usar'
+              : 'Conectada'
+            : 'Desconectada'}
+        </Status>
       </div>
       {a.identity && <div className="account-identity">{a.identity}</div>}
       {a.group && <div className="group-label">Grupo manual: {a.group}</div>}
