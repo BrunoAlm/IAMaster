@@ -54,6 +54,15 @@ Escreva a cena na mensagem e clique no botão de vídeo, ou peça ao modelo da c
 - Se a resposta se perder, o IAMaster avisa que não sabe se houve cobrança e oferece a consulta à conta. Ele não reenvia o pedido.
 - O vídeo é salvo em `Vídeos\IAMaster\Higgsfield`.
 
+## Vídeo pelo Google Flow
+
+Em uma conversa com o Claude, abra **⋯ → Vídeo pelo Flow** e peça o vídeo. O Claude escreve a cena no Flow pelo seu Chrome e para quando o preço aparece. O cartão mostra **Gerar por N créditos**, e só esse clique autoriza a geração, uma vez.
+
+- O Chrome precisa estar aberto, com a extensão do Claude na mesma conta claude.ai usada no IAMaster, e você já dentro do Flow.
+- A parada no preço é uma orientação ao Claude, não um bloqueio. Ele pode errar, então acompanhe no Chrome.
+- Se a resposta se perder depois do clique, o IAMaster avisa que não sabe se houve cobrança e não tenta de novo.
+- O vídeo é copiado de Downloads para `Vídeos\IAMaster\Flow`. O original fica.
+
 ## Imagens locais com o ComfyUI
 
 O IAMaster gera imagens pelo [ComfyUI](https://comfy.org/download) aberto neste PC, sem assinatura e em qualquer conversa.
@@ -65,6 +74,12 @@ O IAMaster gera imagens pelo [ComfyUI](https://comfy.org/download) aberto neste 
 O tipo do modelo (SD 1.5 ou SDXL) define o tamanho da imagem e é detectado pelo arquivo. Se a detecção errar, escolha o tipo em **Avançado**. **Interromper** cancela somente a geração do IAMaster na fila do ComfyUI. Em placas com menos de 8 GB, o IAMaster descarrega os modelos do Ollama antes de gerar. Se havia algum carregado, também libera a memória do ComfyUI ao terminar.
 
 A descrição e a imagem ficam no histórico deste PC e não são enviadas aos modelos de conversa. Para mostrar uma imagem a um modelo com visão, clique em **Usar novamente** e envie a mensagem.
+
+## Etapas na mesma conversa
+
+Escreva um pedido que cite dois ou mais modelos ou contas, como "Claude crie o código, mande o Codex executar e depois você revisa", e use **Dividir em etapas**. Confira conta, modelo, tarefa e papel de cada etapa antes de **Executar etapas**.
+
+A revisão pode devolver problemas para a etapa de execução, até o limite escolhido. Se uma etapa falhar, ficar sem cota ou não confirmar que terminou, o fluxo para e você decide como seguir. A sessão e o modelo da conversa não mudam. Cada etapa gasta a cota da conta escolhida, e os modelos alteram arquivos do PC sem pedir confirmação.
 
 ## Modelo local como ajudante
 

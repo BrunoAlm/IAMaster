@@ -368,9 +368,9 @@ mod tests {
         let (updates, _rx) = mpsc::channel(1);
         let history = |role: &str, text: &str| Message {
             id: "m".into(), conversation_id: "c".into(), role: role.into(), text: text.into(), created_at: 0,
-            run_id: None, media_ids: vec![], speech: None, video: None,
+            run_id: None, media_ids: vec![], speech: None, video: None, google_flow: None,
         };
-        let turn = Turn {
+        let turn = Turn { chrome: false,
             model: "x".into(), generate_image: false, image: None, web: false, binding: None, updates, cancel: Default::default(),
             parts: vec![TurnPart::Context("PC".into()), TurnPart::Text("Pedido".into())],
             local_history: vec![history("user", "Antes"), history("assistant", "Resposta")],

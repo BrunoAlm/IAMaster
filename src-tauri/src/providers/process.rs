@@ -107,7 +107,7 @@ pub fn command(
 }
 
 // A line is bounded before allocating the full provider event, including malformed/no-newline output.
-pub async fn read_json(reader: &mut BufReader<ChildStdout>) -> Result<Value, String> {
+pub async fn read_json(reader: &mut (impl tokio::io::AsyncBufRead + Unpin)) -> Result<Value, String> {
     let mut bytes = Vec::new();
     let count = reader
         .take(20_000_001)

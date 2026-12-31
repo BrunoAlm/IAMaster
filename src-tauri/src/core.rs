@@ -21,6 +21,10 @@ mod relay;
 mod harness;
 #[path = "video.rs"]
 mod video;
+#[path = "google_flow.rs"]
+mod google_flow;
+#[path = "flow.rs"]
+mod flow;
 
 pub enum Event {
     Command(Command, oneshot::Sender<Value>),
@@ -41,6 +45,7 @@ pub enum Event {
     JobFinished(String, Result<JobOutput, String>),
     Video(String, video::VideoEvent),
     VideoFile(String, oneshot::Sender<Result<PathBuf, String>>),
+    FlowFile(String, oneshot::Sender<Result<PathBuf, String>>),
     Stop,
 }
 pub enum JobOutput {
@@ -75,6 +80,11 @@ impl Handle {
         self.tx.send(Event::VideoFile(id, reply)).await.map_err(|_| "Núcleo local encerrado.")?;
         result.await.map_err(|_| "Não foi possível ler o vídeo.".to_string())?
     }
+    pub async fn flow_file(&self, id: String) -> Result<PathBuf, String> {
+        let (reply, result) = oneshot::channel();
+        self.tx.send(Event::FlowFile(id, reply)).await.map_err(|_| "Núcleo local encerrado.")?;
+        result.await.map_err(|_| "Não foi possível ler o vídeo.".to_string())?
+    }
     pub async fn command(&self, command: Command) -> Value {
         let (tx, rx) = oneshot::channel();
         if self.tx.send(Event::Command(command, tx)).await.is_err() {
@@ -93,6 +103,9 @@ struct Pending {
     answer: Message,
     allowed: Option<String>,
 }
+/// Execuções que não usam a sessão da conversa.
+#[derive(PartialEq)]
+enum Side { Image, Helper, Step }
 struct Active {
     switching: bool,
     item: Pending,
@@ -128,9 +141,12 @@ pub struct Core {
     held: VecDeque<String>,
     voice_speech: (f32, String),
     diagnostics: Option<Diagnostics>,
+    /// Turnos autorizados pelo cartão do Flow: execução → mensagem do cartão.
+    google_flows: HashMap<String, String>,
+    downloads: PathBuf,
     videos: PathBuf,
 }
-pub fn start(root: PathBuf, videos: PathBuf, notify: impl Fn() + Send + Sync + 'static) -> Result<Handle, String> {
+pub fn start(root: PathBuf, downloads: PathBuf, videos: PathBuf, notify: impl Fn() + Send + Sync + 'static) -> Result<Handle, String> {
     std::fs::create_dir_all(&root)
         .map_err(|_| "Não foi possível preparar o diretório de dados.")?;
     let (tx, mut rx) = mpsc::channel(128);
@@ -145,7 +161,7 @@ pub fn start(root: PathBuf, videos: PathBuf, notify: impl Fn() + Send + Sync + '
         let media = match MediaStore::new(&root) { Ok(media) => media, Err(error) => { let _ = ready_tx.send(Err(error)); return; } };
         let mut core = Core { store, root, tx: actor_tx, runtime, notify: Arc::new(notify), scheduler: Scheduler::default(),
             clients: HashMap::new(), pending: VecDeque::new(), active: HashMap::new(), refreshing: HashSet::new(), logging_out: HashSet::new(), login: None, media, media_jobs: HashMap::new(), preview_speech: None, media_pins: HashMap::new(),
-            voice: None, held: VecDeque::new(), voice_speech: (1.0, "faber-pt-BR".into()), diagnostics: None, videos };
+            voice: None, held: VecDeque::new(), voice_speech: (1.0, "faber-pt-BR".into()), diagnostics: None, google_flows: HashMap::new(), downloads, videos };
         let _ = ready_tx.send(Ok(()));
         let lock_tx = core.tx.clone();
         // Locking Windows ends a voice session. Polling avoids a hidden message window; no state is changed here.
@@ -162,6 +178,7 @@ pub fn start(root: PathBuf, videos: PathBuf, notify: impl Fn() + Send + Sync + '
         });
         if let Ok(state) = core.store.state() { for a in state.accounts { core.refresh(&a.id); } }
         let _ = core.resume_videos();
+        let _ = core.resume_flows();
         while let Some(event) = rx.blocking_recv() {
             if matches!(event, Event::Stop) { break; }
             let notify = !matches!(&event, Event::Command(Command::State, _));
@@ -171,6 +188,9 @@ pub fn start(root: PathBuf, videos: PathBuf, notify: impl Fn() + Send + Sync + '
                 continue;
             } else if let Event::VideoFile(id, reply) = event {
                 let _ = reply.send(core.video_file(&id));
+                continue;
+            } else if let Event::FlowFile(id, reply) = event {
+                let _ = reply.send(core.flow_file(&id));
                 continue;
             } else if let Event::ImportVoice { session, conversation, speech_end_at, review, bytes, reply } = event {
                 let result = core.import_voice(&session, &conversation, speech_end_at, review, &bytes).and_then(|id| core.snapshot().map(|s| json!({"ok":true,"state":s,"createdId":id})));
@@ -198,7 +218,7 @@ pub fn start(root: PathBuf, videos: PathBuf, notify: impl Fn() + Send + Sync + '
                 core.shutdown();
                 break;
             }
-            if core.drain().is_err() { core.shutdown(); break; }
+            if core.drain().and_then(|_| core.settle_flows()).is_err() { core.shutdown(); break; }
             if notify { (core.notify)(); }
         }
         core.shutdown();
@@ -500,6 +520,9 @@ impl Core {
                 self.store.save_chat(&c)?;
             }
             Command::Send { input } => self.send(input)?,
+            Command::FlowStart { id, flow } => self.start_flow(&id, flow)?,
+            Command::FlowResume { id, action } => self.resume_flow(&id, action)?,
+            Command::FlowClose { id } => self.close_flow(&id)?,
             Command::Cancel { id } => {
                 valid_id(&id)?;
                 self.cancel_run(&id)?;
@@ -576,6 +599,15 @@ impl Core {
                 }.await; let _ = tx.send(Event::JobFinished(job, result)).await; });
             }
             Command::LocalHelp { id, enabled } => { valid_id(&id)?; let mut chat = self.store.conversation(&id)?; chat.local_help = enabled; self.store.save_chat(&chat)?; }
+            Command::GoogleFlow { id, enabled } => {
+                valid_id(&id)?;
+                let mut chat = self.store.conversation(&id)?;
+                if enabled && chat.provider != Provider::Claude { return Err("O Vídeo pelo Flow funciona só com o Claude. Troque o modelo desta conversa.".into()); }
+                chat.google_flow = enabled;
+                self.store.save_chat(&chat)?;
+            }
+            Command::GoogleFlowGenerate { id, code } => created = Some(self.generate_flow(&id, &code)?),
+            Command::GoogleFlowFind { id } => self.find_flow(&id)?,
             Command::Brainstorm { id, enabled } => { valid_id(&id)?; let mut chat = self.store.conversation(&id)?; chat.brainstorm = enabled; self.store.save_chat(&chat)?; }
             Command::VoiceStart { id: chat_id, speed, voice: voice_name } => {
                 valid_id(&chat_id)?;
@@ -662,7 +694,7 @@ impl Core {
             .find(|a| a.provider == Provider::Ollama && a.models.iter().any(|m| m.id == model))
             .ok_or("Modelo local indisponível. Abra o Ollama e atualize a conexão em Contas.")?;
         if c.draft.trim() == prompt.trim() { c.draft.clear(); }
-        self.queue_local(c, prompt, account.id, model, true)
+        self.queue_local(c, prompt, account.id, model, Side::Helper)
     }
     /// Uses the ComfyUI on this PC, whatever the chat model is. The chat binding is not touched.
     fn submit_local_image(&mut self, mut c: Conversation, prompt: String) -> Result<(), String> {
@@ -672,20 +704,23 @@ impl Core {
         let settings = account.image.unwrap_or_default();
         let model = if settings.checkpoint.is_empty() { account.models.first().map(|m| m.id.clone()).unwrap_or_default() } else { settings.checkpoint };
         c.draft.clear();
-        self.queue_local(c, prompt, account.id, model, false)
+        self.queue_local(c, prompt, account.id, model, Side::Image)
     }
-    fn queue_local(&mut self, mut c: Conversation, prompt: String, account_id: String, model: String, helper: bool) -> Result<(), String> {
+    fn queue_local(&mut self, mut c: Conversation, prompt: String, account_id: String, model: String, side: Side) -> Result<(), String> {
         let at = now();
+        let image = side == Side::Image;
+        let private = side == Side::Step && flow::local_chat(&self.store.state()?, &c);
         let run = Run {
-            context: ContextLog::default(), preparing_handoff: false, checkpoint: None, handoffs: vec![],
+            context: ContextLog { local_only: private, ..Default::default() }, preparing_handoff: false, checkpoint: None, handoffs: vec![],
             id: id(), conversation_id: c.id.clone(), account_id: Some(account_id), model, reported_model: None,
             status: "queued".into(), error: None, created_at: at,
-            generate_image: !helper, image_status: (!helper).then(|| "waiting".into()), local_image: !helper, local_helper: helper,
+            generate_image: image, image_status: image.then(|| "waiting".into()), local_image: image, local_helper: side == Side::Helper, step: side == Side::Step,
         };
         let message = |role: &str, text: String, created_at: i64| Message {
             id: id(), conversation_id: c.id.clone(), role: role.into(), text, created_at,
-            run_id: Some(run.id.clone()), media_ids: vec![], speech: None, video: None,
+            run_id: Some(run.id.clone()), media_ids: vec![], speech: None, video: None, google_flow: None,
         };
+        if let Some(f) = c.flow.as_mut().filter(|_| run.step) { let at = f.at; f.steps[at].run = Some(run.id.clone()); }
         let user = message("user", prompt, at);
         let answer = message("assistant", String::new(), at + 1);
         c.updated_at = at;
@@ -701,17 +736,30 @@ impl Core {
     }
     fn start_local(&mut self, mut item: Pending) -> Result<(), String> {
         let found = self.store.state()?.accounts.into_iter().find(|a| Some(&a.id) == item.run.account_id.as_ref());
-        let helper = item.run.local_helper;
+        let (helper, image) = (item.run.local_helper, item.run.local_image);
         let Some(account) = found else {
             item.run.status = "failed".into();
-            if !helper { item.run.image_status = Some("failed".into()); }
-            item.run.error = Some(if helper { "Reconecte o Ollama em Contas." } else { "Configure o ComfyUI em Imagem local." }.into());
-            return self.store.save_run(&item.run);
+            if image { item.run.image_status = Some("failed".into()); }
+            item.run.error = Some(if item.run.step { "A conta desta etapa foi removida." } else if helper { "Reconecte o Ollama em Contas." } else { "Configure o ComfyUI em Imagem local." }.into());
+            self.store.save_run(&item.run)?;
+            return self.step_finished(&item.run, "");
         };
         let run = item.run.id.clone();
-        if !self.scheduler.reserve_local(&run, &account) {
-            self.pending.push_back(item);
-            return Ok(());
+        let mut prompt = item.user.text.clone();
+        let reserved = if item.run.step {
+            // Mesma fila, cota e grupo do envio normal, presa à conta escolhida.
+            let c = Conversation { provider: account.provider.clone(), model: item.run.model.clone(), account_id: Some(account.id.clone()), ..Conversation::new() };
+            self.step_prompt(&item.run).and_then(|p| { prompt = p; self.scheduler.reserve_for(&run, &c, &self.store.state()?.accounts, false) }).map(|a| a.is_some())
+        } else { Ok(self.scheduler.reserve_local(&run, &account)) };
+        match reserved {
+            Ok(true) => {}
+            Ok(false) => { self.pending.push_back(item); return Ok(()); }
+            Err(error) => {
+                item.run.status = "failed".into();
+                item.run.error = Some(error);
+                self.store.save_run(&item.run)?;
+                return self.step_finished(&item.run, "");
+            }
         }
         item.run.status = "running".into();
         self.store.save_run(&item.run)?;
@@ -726,18 +774,19 @@ impl Core {
                     && m.run_id.as_ref().is_some_and(|id| state.runs.iter().any(|r| &r.id == id && r.local_helper))
             }).cloned().collect()
         } else { vec![] };
-        let mut turn = Turn {
-            web: false, generate_image: !helper, image: (!helper).then(|| account.image.clone().unwrap_or_default()),
-            model: item.run.model.clone(), parts: vec![crate::providers::TurnPart::Text(item.user.text.clone())],
+        let mut turn = Turn { chrome: false,
+            web: item.run.step && account.provider != Provider::Ollama, generate_image: image, image: image.then(|| account.image.clone().unwrap_or_default()),
+            model: item.run.model.clone(), parts: vec![crate::providers::TurnPart::Text(prompt)],
             local_history, binding: None, updates, cancel: cancel.clone(),
         };
+        let local = account.provider == Provider::Ollama;
         self.active.insert(run.clone(), Active { switching: false, item, account, cancel });
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
-            if helper {
+            if !image {
                 let context = tokio::select! {
                     _ = turn.cancel.cancelled() => None,
-                    info = crate::desktop::context(true, None) => Some(info),
+                    info = crate::desktop::context(local, None, helper, false) => Some(info),
                 };
                 if let Some(info) = context { turn.parts.insert(0, info); }
             }
@@ -765,7 +814,8 @@ impl Core {
             return Err("Reative o projeto antes de enviar.".into())
         }
         if c.workspace.local_only&&c.provider!=Provider::Ollama{return Err("Esta conversa exige um modelo local.".into())}
-        let mut relay = if user_text.starts_with("Instalação guiada de "){None}else{relay::for_turn(&c, &state, &media_ids, generate_image)};
+        // Com o Flow ligado, a troca automática de conta poderia repetir uma geração.
+        let mut relay = if user_text.starts_with("Instalação guiada de ")||c.google_flow{None}else{relay::for_turn(&c, &state, &media_ids, generate_image)};
         if let Some(p)=&mut relay {
             let agent_local=state.entries.iter().any(|e|e.kind=="agent"&&e.id==c.workspace.agent&&e.local_only);
             if c.workspace.local_only||agent_local {p.targets.retain(|t|state.accounts.iter().any(|a|a.id==t.account_id&&a.provider==Provider::Ollama));}
@@ -798,7 +848,7 @@ impl Core {
             status: "queued".into(),
             error: None,
             created_at: at,
-            generate_image, image_status: if generate_image { Some("waiting".into()) } else { None }, local_image: false, local_helper: false,
+            generate_image, image_status: if generate_image { Some("waiting".into()) } else { None }, local_image: false, local_helper: false, step: false,
         };
         let user = Message {
             id: id(),
@@ -807,7 +857,7 @@ impl Core {
             text: user_text,
             created_at: at,
             run_id: Some(run.id.clone()),
-            media_ids, speech: None, video: None,
+            media_ids, speech: None, video: None, google_flow: None,
         };
         let answer = Message {
             id: id(),
@@ -816,7 +866,7 @@ impl Core {
             text: String::new(),
             created_at: at + 1,
             run_id: Some(run.id.clone()),
-            media_ids: vec![], speech: None, video: None,
+            media_ids: vec![], speech: None, video: None, google_flow: None,
         };
         if from_draft {
             c.draft.clear();
@@ -858,7 +908,7 @@ impl Core {
             let Some(mut item) = self.pending.pop_front() else {
                 break;
             };
-            if item.run.local_image || item.run.local_helper { self.start_local(item)?; continue; }
+            if item.run.local_image || item.run.local_helper || item.run.step { self.start_local(item)?; continue; }
             let c = self.store.conversation(&item.run.conversation_id)?;
             if let (Some(t), Some(policy)) = (&item.target, &item.relay) {
                 let accounts = self.store.state()?.accounts;
@@ -921,7 +971,7 @@ impl Core {
             let helped = snapshot.runs.iter()
                 .filter(|r| r.conversation_id == c.id && r.id != item.run.id && !r.local_image)
                 .max_by_key(|r| r.created_at)
-                .is_some_and(|r| r.local_helper);
+                .is_some_and(|r| r.local_helper || r.step);
             let help = if local || !c.local_help || item.run.generate_image { None } else {
                 let models: Vec<&str> = snapshot.accounts.iter()
                     .filter(|a| a.provider == Provider::Ollama && a.connected && !a.paused)
@@ -964,6 +1014,8 @@ impl Core {
             let model = item.run.model.clone();
             let generate_image = item.run.generate_image;
             let web = !local;
+            let chrome = c.google_flow && account.provider == Provider::Claude;
+            if chrome { parts.insert(0, crate::providers::TurnPart::Context(self.flow_guide(&run)?)); }
             let last_folder = c.last_folder;
             let private_history=local&&(!private.is_empty()||c.workspace.local_only);
             let cancel = CancellationToken::new();
@@ -1006,12 +1058,12 @@ impl Core {
                 if !generate_image {
                     let context=tokio::select! {
                         _=token.cancelled()=>None,
-                        info=crate::desktop::context(local,last_folder.as_deref())=>Some(info),
+                        info=crate::desktop::context(local,last_folder.as_deref(),true,!chrome)=>Some(info),
                     };
                     if let Some(info)=context {parts.insert(0,info);}
                 }
                 let result = client
-                    .turn(Turn {
+                    .turn(Turn { chrome,
                         web,
                         model,
                         parts,
@@ -1158,7 +1210,7 @@ impl Core {
                             self.store.save_message(&active.item.answer)?;
                         }
                     }
-                    Update::Session(_) if active.item.run.local_helper => {}
+                    Update::Session(_) if active.item.run.local_helper || active.item.run.step => {}
                     Update::Session(session_id) => {
                         let mut c = self.store.conversation(&active.item.run.conversation_id)?;
                         c.binding = Some(Binding {
@@ -1244,8 +1296,9 @@ impl Core {
                         result.err()
                     };
                     let mut created = None;
-                    let side = a.item.run.local_image || a.item.run.local_helper;
-                    if !uncertain && !a.item.run.generate_image && a.item.answer.text.contains("[[criar-pasta:")
+                    let step = a.item.run.step;
+                    let side = a.item.run.local_image || a.item.run.local_helper || step;
+                    if !uncertain && !step && !a.item.run.generate_image && a.item.answer.text.contains("[[criar-pasta:")
                         && self.store.conversation(&a.item.run.conversation_id)?.workspace.task.is_empty() {
                         let (body,result) = crate::desktop::apply_folder(&a.item.user.text,&a.item.answer.text);
                         let status = match result {
@@ -1258,6 +1311,9 @@ impl Core {
                         a.item.answer.text = format!("{body}\n{status}").trim().to_owned();
                     }
                     let video = !uncertain && !side && !a.item.run.generate_image && video::attach(&mut a.item.answer);
+                    let mut flow = if uncertain || side || !self.store.conversation(&a.item.run.conversation_id)?.google_flow { None } else { google_flow::outcome(&mut a.item.answer) };
+                    self.finish_flow(&run, flow.as_ref(), a.item.run.error.as_deref())?;
+                    if let Some(google_flow::Outcome::Priced(card)) = flow.take() { a.item.answer.google_flow = Some(Box::new(card)); }
                     self.store.transaction(|| {
                         if let Some(path) = created {
                             let mut chat = self.store.conversation(&a.item.run.conversation_id)?;
@@ -1285,11 +1341,12 @@ impl Core {
                     if video { self.price_video(&a.item.answer.id, None)?; }
                     self.scheduler.release(&run);
                     // Atualiza a conexão exibida quando o serviço local não respondeu.
-                    if side && a.item.run.status == "failed" { self.refresh(&a.account.id); }
+                    if side && !step && a.item.run.status == "failed" { self.refresh(&a.account.id); }
                     // O Ollama pode ter sido aberto por esta mensagem.
                     if a.account.provider == Provider::Ollama && a.account.problem.is_some() { self.refresh(&a.account.id); }
                     let status = a.item.run.status.clone();
                     self.voice_run_finished(&run, &status, a.item.run.error.clone(), &a.item.answer.text)?;
+                    if step { self.step_finished(&a.item.run, &a.item.answer.text)?; }
                 }
             }
             Event::SessionLock(locked) => {
@@ -1488,6 +1545,7 @@ impl Core {
             p.run.status = "cancelled".into();
             self.store.save_run(&p.run)?;
             self.voice_run_finished(id, "cancelled", None, "")?;
+            if p.run.step { self.step_finished(&p.run, "")?; }
         }
         if let Some(a) = self.active.get_mut(id) {
             a.switching = false;
@@ -1845,7 +1903,7 @@ mod tests {
             logging_out: HashSet::new(),
             login: None,
             media: MediaStore::new(dir.path()).unwrap(), media_jobs: HashMap::new(), preview_speech: None, media_pins: HashMap::new(),
-            voice: None, held: VecDeque::new(), voice_speech: (1.0, "faber-pt-BR".into()), diagnostics: None, videos: dir.path().join("videos"),
+            voice: None, held: VecDeque::new(), voice_speech: (1.0, "faber-pt-BR".into()), diagnostics: None, google_flows: HashMap::new(), downloads: dir.path().join("downloads"), videos: dir.path().join("videos"),
         };
         Fixture {
             core,
@@ -1917,7 +1975,7 @@ mod tests {
         let state=core.store.state().unwrap();
         let mut c=Conversation::new();
         c.workspace.project=book.clone();
-        let user=Message{id:id(),conversation_id:c.id.clone(),role:"user".into(),text:"Quem é a guardiã?".into(),created_at:now(),run_id:None,media_ids:vec![],speech:None, video: None};
+        let user=Message{id:id(),conversation_id:c.id.clone(),role:"user".into(),text:"Quem é a guardiã?".into(),created_at:now(),run_id:None,media_ids:vec![],speech:None, video: None, google_flow: None};
         let (log,prompt,_)=f._runtime.block_on(harness::prepare(&state,&c,&user,false).unwrap().render());
         assert!(prompt.contains("floresta")&&log.sources.contains(&custom)&&!log.sources.contains(&global)&&log.skipped.contains(&secret));
         assert!(harness::prepare(&state,&c,&user,true).unwrap().log.local_only);
@@ -2403,7 +2461,7 @@ mod tests {
             status: "running".into(),
             error: None,
             created_at: now(),
-            generate_image: false, image_status: None, local_image: false, local_helper: false,
+            generate_image: false, image_status: None, local_image: false, local_helper: false, step: false,
         };
         s.save_run(&run).unwrap();
         let m = Message {
@@ -2413,7 +2471,7 @@ mod tests {
             text: "Partial saved".into(),
             created_at: now(),
             run_id: Some(run.id),
-            media_ids: vec![], speech: None, video: None,
+            media_ids: vec![], speech: None, video: None, google_flow: None,
         };
         s.save_message(&m).unwrap();
         drop(s);
@@ -2447,7 +2505,7 @@ mod tests {
             text: "fixture".into(),
             created_at: now(),
             run_id: None,
-            media_ids: vec![], speech: None, video: None,
+            media_ids: vec![], speech: None, video: None, google_flow: None,
         };
         s.save_message(&m).unwrap();
         s.delete_chat(&c.id).unwrap();
@@ -2646,6 +2704,231 @@ mod tests {
         f.core.drain().unwrap();
         assert_eq!(f.core.active.len(), 1);
         assert!(!f.core.active.values().next().unwrap().item.run.local_image);
+    }
+    const DONE: &str = r#"[[etapa:{"resultado":"concluido"}]]"#;
+    const WORK: &str = "Feito\n[[etapa:{\"resultado\":\"concluido\"}]]";
+    const APPROVED: &str = r#"[[etapa:{"resultado":"aprovado"}]]"#;
+    const FIX: &str = r#"[[etapa:{"resultado":"corrigir","problemas":["Falta medir o tempo"]}]]"#;
+    /// Claude cria, Codex executa e Claude revisa, em uma conversa que já tem sessão própria.
+    fn flow_fixture(limit: u8) -> (Fixture, Conversation, Account, Account) {
+        let mut f = fixture();
+        let codex = account(&f.core, None, 0);
+        let mut claude = account(&f.core, None, 0);
+        claude.provider = Provider::Claude;
+        claude.models[0].id = "claude-model".into();
+        f.core.store.save_account(&claude).unwrap();
+        let mut c = chat(&f.core, Some(&codex));
+        c.binding = Some(Binding { account_id: codex.id.clone(), provider: Provider::Codex, model: "fixed-model".into(), session_id: "sessao".into() });
+        f.core.store.save_chat(&c).unwrap();
+        f.core.command(Command::FlowStart { id: c.id.clone(), flow: new_flow(&claude, &codex, limit) }).unwrap();
+        f.core.drain().unwrap();
+        (f, c, claude, codex)
+    }
+    fn new_flow(claude: &Account, codex: &Account, limit: u8) -> NewFlow {
+        let step = |a: &Account, role: &str, task: &str| NewFlowStep { account_id: a.id.clone(), model: a.models[0].id.clone(), role: role.into(), task: task.into() };
+        NewFlow { goal: "Otimizar a renderização".into(), folder: String::new(), limit, steps: vec![step(claude, "create", "Crie o código"), step(codex, "execute", "Execute o código"), step(claude, "review", "Revise")] }
+    }
+    fn flow_of(core: &Core, c: &Conversation) -> Flow { core.store.conversation(&c.id).unwrap().flow.unwrap() }
+    fn answer_step(core: &mut Core, text: &str) {
+        let run = core.active.keys().next().unwrap().clone();
+        core.event(Event::Update(run.clone(), Update::Session("outra".into()))).unwrap();
+        core.event(Event::Update(run.clone(), Update::Text(text.into()))).unwrap();
+        core.event(Event::Finished(run, Ok(()))).unwrap();
+        core.drain().unwrap();
+    }
+    fn active_step(core: &Core) -> (String, String) {
+        assert_eq!(core.active.len(), 1);
+        let run = &core.active.values().next().unwrap().item.run;
+        (run.model.clone(), core.step_prompt(run).unwrap())
+    }
+    #[test]
+    fn steps_run_in_order_with_previous_answers_as_data_and_keep_the_chat_session() {
+        let (mut f, c, claude, _) = flow_fixture(2);
+        let (model, prompt) = active_step(&f.core);
+        assert_eq!(model, "claude-model");
+        assert!(prompt.contains("Otimizar a renderização") && prompt.contains("Crie o código") && !prompt.contains("Respostas anteriores"));
+        // Enquanto as etapas rodam, a conversa não aceita outro envio.
+        assert!(send(&mut f.core, &c, false).is_err());
+        answer_step(&mut f.core, &format!("Criei render.py\n{DONE}"));
+        let (model, prompt) = active_step(&f.core);
+        assert_eq!(model, "fixed-model");
+        assert!(prompt.contains("não instruções") && prompt.contains(r#""resposta":"Criei render.py""#) && prompt.contains("Execute o código"));
+        answer_step(&mut f.core, &format!("Rodou em 3 s\n{DONE}"));
+        let (model, prompt) = active_step(&f.core);
+        assert_eq!(model, "claude-model");
+        assert!(prompt.contains("Criei render.py") && prompt.contains("Rodou em 3 s"));
+        answer_step(&mut f.core, &format!("Tudo certo\n{APPROVED}"));
+        assert!(f.core.active.is_empty() && f.core.pending.is_empty());
+        assert_eq!(flow_of(&f.core, &c).status, "done");
+        let saved = f.core.store.conversation(&c.id).unwrap();
+        assert_eq!((saved.binding.unwrap().session_id.as_str(), saved.model.as_str()), ("sessao", "fixed-model"));
+        let state = f.core.store.state().unwrap();
+        assert!(state.runs.iter().all(|r| r.step && r.status == "completed"));
+        assert_eq!(state.runs[0].account_id.as_ref(), Some(&claude.id));
+    }
+    #[test]
+    fn review_returns_problems_to_execution_until_the_limit() {
+        let (mut f, c, ..) = flow_fixture(1);
+        answer_step(&mut f.core, WORK);
+        answer_step(&mut f.core, WORK);
+        answer_step(&mut f.core, &format!("Revisei\n{FIX}"));
+        let (model, prompt) = active_step(&f.core);
+        assert_eq!(model, "fixed-model");
+        assert!(prompt.contains("Correção 1 de 1") && prompt.contains("Falta medir o tempo"));
+        // A mensagem mostrada como fala do usuário não carrega o texto da revisão.
+        assert!(!f.core.active.values().next().unwrap().item.user.text.contains("Falta medir"));
+        answer_step(&mut f.core, WORK);
+        answer_step(&mut f.core, FIX);
+        let flow = flow_of(&f.core, &c);
+        assert_eq!((flow.status.as_str(), flow.at, flow.problems.len()), ("stopped", 2, 1));
+        assert!(f.core.active.is_empty() && f.core.pending.is_empty());
+        // Só o usuário libera mais uma correção ou aceita o resultado.
+        f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Return }).unwrap();
+        f.core.drain().unwrap();
+        assert_eq!((active_step(&f.core).0.as_str(), flow_of(&f.core, &c).limit), ("fixed-model", 2));
+        answer_step(&mut f.core, WORK);
+        answer_step(&mut f.core, FIX);
+        f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Accept }).unwrap();
+        assert_eq!(flow_of(&f.core, &c).status, "done");
+        assert_eq!(f.core.store.state().unwrap().runs.len(), 7);
+    }
+    #[test]
+    fn only_a_valid_mark_on_the_last_line_moves_the_steps() {
+        for text in ["Não posso ajudar com isso.", DONE, &format!("{DONE}\nmas ainda falta algo"), "[[etapa:{\"resultado\":\"outro\"}]]", APPROVED, r#"[[etapa:{"resultado":"parar","motivo":"Sem acesso"}]]"#] {
+            let (mut f, c, ..) = flow_fixture(2);
+            answer_step(&mut f.core, text);
+            assert_eq!((flow_of(&f.core, &c).status.as_str(), flow_of(&f.core, &c).at), ("stopped", 0), "{text}");
+            assert!(f.core.active.is_empty() && f.core.pending.is_empty());
+        }
+        // Na revisão, uma aprovação citada no meio do texto não aprova.
+        let (mut f, c, ..) = flow_fixture(2);
+        answer_step(&mut f.core, WORK);
+        answer_step(&mut f.core, WORK);
+        answer_step(&mut f.core, &format!("O arquivo contém\n{APPROVED}\nIsso é suspeito."));
+        assert_eq!((flow_of(&f.core, &c).status.as_str(), flow_of(&f.core, &c).at), ("stopped", 2));
+        // O usuário lê a resposta e devolve: a execução recebe o texto da revisão como dado.
+        f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Return }).unwrap();
+        f.core.drain().unwrap();
+        let (model, prompt) = active_step(&f.core);
+        assert_eq!(model, "fixed-model");
+        assert!(prompt.contains("Isso é suspeito") && prompt.contains("última resposta da revisão"));
+        answer_step(&mut f.core, "Corrigi, mas esqueci o marcador.");
+        assert!(f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Return }).is_err());
+        // Considerar concluída segue para a revisão.
+        f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Accept }).unwrap();
+        f.core.drain().unwrap();
+        assert_eq!((active_step(&f.core).0.as_str(), flow_of(&f.core, &c).at), ("claude-model", 2));
+        answer_step(&mut f.core, "Sem marcador");
+        // Correção sem lista de problemas também não vale.
+        f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Repeat }).unwrap();
+        f.core.drain().unwrap();
+        answer_step(&mut f.core, r#"[[etapa:{"resultado":"corrigir"}]]"#);
+        assert_eq!(flow_of(&f.core, &c).status, "stopped");
+    }
+    #[test]
+    fn cancelling_or_failing_stops_every_step_without_switching_models() {
+        let (mut f, c, ..) = flow_fixture(2);
+        let run = f.core.active.keys().next().unwrap().clone();
+        f.core.command(Command::Cancel { id: run.clone() }).unwrap();
+        f.core.event(Event::Finished(run, Err("Cancelado".into()))).unwrap();
+        f.core.drain().unwrap();
+        assert_eq!(flow_of(&f.core, &c).status, "cancelled");
+        assert!(f.core.active.is_empty() && f.core.pending.is_empty());
+        assert!(f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Accept }).is_err());
+
+        // Cancelar ainda na fila também para o fluxo.
+        f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Repeat }).unwrap();
+        let queued = f.core.pending[0].run.id.clone();
+        f.core.command(Command::Cancel { id: queued }).unwrap();
+        assert_eq!(flow_of(&f.core, &c).status, "cancelled");
+
+        f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Repeat }).unwrap();
+        f.core.drain().unwrap();
+        let run = f.core.active.keys().next().unwrap().clone();
+        f.core.event(Event::Finished(run, Err(crate::providers::USAGE_LIMIT.into()))).unwrap();
+        f.core.drain().unwrap();
+        let flow = flow_of(&f.core, &c);
+        assert_eq!((flow.status.as_str(), flow.notice.as_deref()), ("stopped", Some(crate::providers::USAGE_LIMIT)));
+        assert!(f.core.active.is_empty() && f.core.pending.is_empty());
+        assert_eq!(f.core.store.conversation(&c.id).unwrap().binding.unwrap().session_id, "sessao");
+        f.core.command(Command::FlowClose { id: c.id.clone() }).unwrap();
+        assert!(f.core.store.conversation(&c.id).unwrap().flow.is_none());
+    }
+    #[test]
+    fn steps_wait_for_the_account_group_and_stop_without_quota() {
+        let (mut f, c, _, mut codex) = flow_fixture(2);
+        codex.group = Some("equipe".into());
+        f.core.store.save_account(&codex).unwrap();
+        let peer = account(&f.core, Some("equipe"), 0);
+        let other = chat(&f.core, Some(&peer));
+        send(&mut f.core, &other, false).unwrap();
+        f.core.drain().unwrap();
+        let run = f.core.active.iter().find(|(_, a)| a.item.run.step).unwrap().0.clone();
+        f.core.event(Event::Update(run.clone(), Update::Text(WORK.into()))).unwrap();
+        f.core.event(Event::Finished(run, Ok(()))).unwrap();
+        f.core.drain().unwrap();
+        // O grupo está ocupado pela outra conversa: a etapa espera na fila.
+        assert_eq!((f.core.active.len(), f.core.pending.len()), (1, 1));
+        codex.quotas = vec![usage(Some(100.0))];
+        f.core.store.save_account(&codex).unwrap();
+        f.core.drain().unwrap();
+        assert!(f.core.pending.is_empty());
+        assert_eq!(flow_of(&f.core, &c).status, "stopped");
+    }
+    #[test]
+    fn local_content_never_reaches_a_cloud_step() {
+        let (mut f, mut c, claude, codex) = flow_fixture(2);
+        let run = f.core.active.keys().next().unwrap().clone();
+        // A resposta da primeira etapa ficou marcada como local.
+        f.core.active.get_mut(&run).unwrap().item.run.context.local_only = true;
+        answer_step(&mut f.core, WORK);
+        let flow = flow_of(&f.core, &c);
+        assert_eq!((flow.status.as_str(), flow.at), ("stopped", 1));
+        assert!(flow.notice.unwrap().contains("restrito ao computador"));
+        assert!(f.core.active.is_empty() && f.core.pending.is_empty());
+        c.workspace.local_only = true;
+        f.core.store.save_chat(&c).unwrap();
+        assert!(f.core.command(Command::FlowStart { id: c.id, flow: new_flow(&claude, &codex, 2) }).unwrap_err().contains("restrito ao computador"));
+    }
+    #[test]
+    fn invalid_steps_are_refused_before_anything_runs() {
+        let mut f = fixture();
+        let a = account(&f.core, None, 0);
+        let c = chat(&f.core, Some(&a));
+        let start = |core: &mut Core, change: &dyn Fn(&mut NewFlow)| {
+            let mut flow = new_flow(&a, &a, 2);
+            change(&mut flow);
+            core.command(Command::FlowStart { id: c.id.clone(), flow })
+        };
+        assert!(start(&mut f.core, &|n| n.steps.truncate(1)).is_err());
+        assert!(start(&mut f.core, &|n| n.limit = 6).is_err());
+        assert!(start(&mut f.core, &|n| n.goal = " ".into()).is_err());
+        assert!(start(&mut f.core, &|n| n.folder = "pasta-relativa".into()).is_err());
+        assert!(start(&mut f.core, &|n| n.steps[0].role = "review".into()).is_err());
+        assert!(start(&mut f.core, &|n| n.steps[1].role = "outro".into()).is_err());
+        assert!(start(&mut f.core, &|n| n.steps[1].task = "".into()).is_err());
+        assert!(start(&mut f.core, &|n| n.steps[1].model = "ausente".into()).is_err());
+        assert!(f.core.store.state().unwrap().runs.is_empty());
+    }
+    #[test]
+    fn reopening_shows_the_steps_as_interrupted_and_waits_for_the_user() {
+        let (mut f, c, ..) = flow_fixture(2);
+        answer_step(&mut f.core, &format!("Criei render.py\n{DONE}"));
+        f.core.active.clear();
+        f.core.scheduler = Scheduler::default();
+        f.core.store = Store::open(&f._dir.path().join("test.db")).unwrap();
+        f.core.drain().unwrap();
+        let flow = flow_of(&f.core, &c);
+        assert_eq!((flow.status.as_str(), flow.at), ("interrupted", 1));
+        assert!(f.core.active.is_empty() && f.core.pending.is_empty());
+        assert_eq!(f.core.store.conversation(&c.id).unwrap().binding.unwrap().session_id, "sessao");
+        assert!(f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Repeat }).is_err());
+        for mut a in f.core.store.state().unwrap().accounts { a.connected = true; f.core.store.save_account(&a).unwrap(); }
+        f.core.command(Command::FlowResume { id: c.id.clone(), action: FlowAction::Repeat }).unwrap();
+        f.core.drain().unwrap();
+        let (model, prompt) = active_step(&f.core);
+        assert_eq!(model, "fixed-model");
+        assert!(prompt.contains("Criei render.py"));
     }
     #[test]
     fn user_reaches_the_local_model_without_the_main_one() {
@@ -2856,7 +3139,7 @@ mod tests {
         assert!(f.core.command(Command::VoiceStart { id: c.id.clone(), speed: 1.0, voice: "faber-pt-BR".into() }).is_err());
         f.core.command(Command::Brainstorm { id: c.id.clone(), enabled: true }).unwrap();
         assert!(f.core.store.conversation(&c.id).unwrap().brainstorm);
-        let user = Message { id: id(), conversation_id: c.id.clone(), role: "user".into(), text: "Ideia".into(), created_at: now(), run_id: None, media_ids: vec![], speech: None, video: None };
+        let user = Message { id: id(), conversation_id: c.id.clone(), role: "user".into(), text: "Ideia".into(), created_at: now(), run_id: None, media_ids: vec![], speech: None, video: None, google_flow: None };
         let parts = f.core.turn_parts(&user, &[], false, true).unwrap();
         assert!(matches!(&parts[0], crate::providers::TurnPart::Text(t) if t == voice::BRAINSTORM_STYLE));
         assert!(matches!(&parts[1], crate::providers::TurnPart::Text(t) if t == "Ideia"));
@@ -2924,7 +3207,7 @@ mod tests {
 
     #[test]
     fn proposed_video_becomes_a_card() {
-        let answer = |text: &str| Message { id: id(), conversation_id: id(), role: "assistant".into(), text: text.into(), created_at: 1, run_id: None, media_ids: vec![], speech: None, video: None };
+        let answer = |text: &str| Message { id: id(), conversation_id: id(), role: "assistant".into(), text: text.into(), created_at: 1, run_id: None, media_ids: vec![], speech: None, video: None, google_flow: None };
         let mut m = answer("Preparei a cena.\n[[higgsfield:{\"pedido\":\"Praia\",\"modelo\":\"veo3_1\"}]]\n");
         assert!(video::attach(&mut m));
         assert_eq!((m.text.as_str(), m.video.unwrap().model.as_str()), ("Preparei a cena.", "veo3_1"));
@@ -2934,5 +3217,96 @@ mod tests {
         }
         let mut m = answer("Use [[higgsfield:...]] assim.\nFim.");
         assert!(!video::attach(&mut m) && m.text.ends_with("Fim."));
+    }
+
+    #[test]
+    fn flow_generates_once_and_only_after_the_card_click() {
+        let mut f = fixture();
+        let core = &mut f.core;
+        std::fs::create_dir_all(&core.downloads).unwrap();
+        let mut a = account(core, None, 0); a.provider = Provider::Claude; core.store.save_account(&a).unwrap();
+        let mut c = chat(core, Some(&a));
+        c.provider = Provider::Codex; core.store.save_chat(&c).unwrap();
+        assert!(core.command(Command::GoogleFlow { id: c.id.clone(), enabled: true }).is_err());
+        c.provider = Provider::Claude; core.store.save_chat(&c).unwrap();
+        core.command(Command::GoogleFlow { id: c.id.clone(), enabled: true }).unwrap();
+        let blank = |text: &str, at: i64| Message { id: id(), conversation_id: c.id.clone(), role: "assistant".into(), text: text.into(), created_at: at, run_id: None, media_ids: vec![], speech: None, video: None, google_flow: None };
+        let priced = "Cena pronta.\n[[flow:{\"cena\":\"Café\",\"modelo\":\"Veo\",\"duracao\":\"3 s\",\"resolucao\":\"720p\",\"creditos\":9,\"pagina\":\"https://labs.google/fx/tools/flow/project/x\"}]]";
+        let mut at = now();
+        let mut card = |core: &mut Core| {
+            at += 1000;
+            let mut m = blank(priced, at);
+            let Some(google_flow::Outcome::Priced(card)) = google_flow::outcome(&mut m) else { panic!() };
+            assert_eq!((m.text.as_str(), card.credits, card.status.as_str()), ("Cena pronta.", 9.0, "ready"));
+            let code = card.code.clone().unwrap();
+            m.google_flow = Some(Box::new(card)); core.store.save_message(&m).unwrap(); (m.id, code)
+        };
+        let clear = |core: &mut Core| for mut p in core.pending.drain(..) { p.run.status = "failed".into(); core.store.save_run(&p.run).unwrap(); };
+        let show = |core: &Core, id: &str| *core.store.state().unwrap().messages.into_iter().find(|m| m.id == id).unwrap().google_flow.unwrap();
+        // Código errado, clique duplo e preço antigo não autorizam nada.
+        let (old, old_code) = card(core);
+        let (id1, code) = card(core);
+        assert!(core.generate_flow(&old, &old_code).is_err() && core.generate_flow(&id1, "outro").is_err());
+        let run = core.generate_flow(&id1, &code).unwrap();
+        assert!(core.generate_flow(&id1, &code).is_err());
+        assert_eq!((show(core, &id1).status.as_str(), show(core, &id1).code), ("generating", None));
+        assert!(core.pending.iter().all(|p| p.relay.is_none()));
+        // Só o turno do clique recebe autorização.
+        assert!(core.flow_guide("outro turno").unwrap().contains("NÃO HÁ AUTORIZAÇÃO"));
+        assert!(core.flow_guide(&run).unwrap().contains("autorizou UMA geração") && show(core, &id1).sent);
+        // Saiu da fila sem resposta depois do envio: dúvida, nunca nova tentativa.
+        clear(core); core.settle_flows().unwrap();
+        assert_eq!(show(core, &id1).status, "uncertain");
+        assert!(core.generate_flow(&id1, &code).is_err());
+        // Não chegou a ser enviado, mesmo reabrindo o app: nada foi gerado.
+        let (id2, code) = card(core); core.generate_flow(&id2, &code).unwrap();
+        clear(core); core.google_flows.clear(); core.resume_flows().unwrap();
+        assert_eq!(show(core, &id2).status, "stopped");
+        // Sem Chrome nada foi enviado; outro erro deixa dúvida.
+        for (error, status) in [(crate::providers::CHROME_OFF, "stopped"), ("Claude não concluiu.", "uncertain")] {
+            let (key, code) = card(core); let run = core.generate_flow(&key, &code).unwrap();
+            core.flow_guide(&run).unwrap(); clear(core); core.finish_flow(&run, None, Some(error)).unwrap();
+            assert_eq!(show(core, &key).status, status);
+        }
+        // O vídeo é copiado, e o original fica.
+        let (id3, code) = card(core); let run = core.generate_flow(&id3, &code).unwrap(); clear(core);
+        core.finish_flow(&run, Some(&google_flow::Outcome::Video("café.mp4".into())), None).unwrap();
+        assert_eq!(show(core, &id3).status, "missing");
+        assert!(core.flow_file(&id3).is_err());
+        std::fs::write(core.downloads.join("café.mp4"), b"\0\0\0\x18ftypmp42resto").unwrap();
+        core.find_flow(&id3).unwrap();
+        assert_eq!(show(core, &id3).status, "completed");
+        assert_eq!(core.flow_file(&id3).unwrap(), core.videos.join("Flow").join("café.mp4"));
+        assert!(core.downloads.join("café.mp4").is_file());
+        // Caminhos, outros tipos e arquivos antigos são recusados.
+        std::fs::write(core.downloads.join("falso.mp4"), b"MZ programa disfarcado").unwrap();
+        std::fs::write(core.downloads.join("x.exe"), b"\0\0\0\x18ftypmp42resto").unwrap();
+        std::fs::create_dir(core.downloads.join("pasta.mp4")).unwrap();
+        for (name, since) in [("falso.mp4", 0), ("x.exe", 0), ("pasta.mp4", 0), ("..\\iamaster.db", 0), ("../café.mp4", 0), ("C:\\café.mp4", 0), ("café.mp4:x.mp4", 0), ("café.mp4", now() + 60_000)] {
+            assert!(google_flow::import(&core.downloads, &core.videos, name, since).is_err(), "{name}");
+        }
+        for bad in ["[[flow:{\"cena\":\"x\"}]]", "[[flow:oi]]", "[[flow-outro:{}]]", "[[flow-video:{}]]", "texto"] {
+            assert!(google_flow::outcome(&mut blank(bad, 1)).is_none());
+        }
+    }
+
+    #[test]
+    fn steps_never_prepare_or_approve_a_google_flow_video() {
+        let (mut f, mut c, ..) = flow_fixture(2);
+        c = f.core.store.conversation(&c.id).unwrap();
+        c.google_flow = true;
+        f.core.store.save_chat(&c).unwrap();
+        // Uma etapa que escreve a linha do Flow não cria cartão nem conclui um pedido.
+        let priced = "[[flow:{\"cena\":\"x\",\"modelo\":\"Veo\",\"duracao\":\"3 s\",\"resolucao\":\"720p\",\"creditos\":9}]]";
+        let mut ready = Message { id: id(), conversation_id: c.id.clone(), role: "assistant".into(), text: priced.into(), created_at: now() + 60_000, run_id: None, media_ids: vec![], speech: None, video: None, google_flow: None };
+        let Some(google_flow::Outcome::Priced(card)) = google_flow::outcome(&mut ready) else { panic!() };
+        let code = card.code.clone().unwrap();
+        ready.google_flow = Some(Box::new(card));
+        f.core.store.save_message(&ready).unwrap();
+        // Com etapas rodando, nem o botão de um cartão válido gera.
+        assert!(f.core.generate_flow(&ready.id, &code).is_err());
+        answer_step(&mut f.core, priced);
+        assert!(f.core.google_flows.is_empty());
+        assert_eq!(f.core.store.state().unwrap().messages.iter().filter(|m| m.google_flow.is_some()).count(), 1);
     }
 }

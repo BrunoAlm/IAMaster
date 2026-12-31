@@ -161,7 +161,7 @@ async fn iamaster_media_read(window: tauri::WebviewWindow, core: tauri::State<'_
 async fn video_read(window: tauri::WebviewWindow, core: tauri::State<'_, core::Handle>, id: String) -> Result<tauri::ipc::Response, String> {
     if window.label() != "main" { return Err("Janela não autorizada.".into()); }
     model::valid_id(&id)?;
-    let path = core.video_file(id).await?;
+    let path = match core.video_file(id.clone()).await { Ok(path) => path, Err(_) => core.flow_file(id).await? };
     let gone = |_| "O vídeo não está mais nesta pasta.".to_string();
     if tokio::fs::metadata(&path).await.map_err(gone)?.len() > 400 * 1024 * 1024 { return Err("Vídeo grande demais para tocar aqui. Abra pela pasta.".into()); }
     tokio::fs::read(&path).await.map(tauri::ipc::Response::new).map_err(gone)
@@ -212,7 +212,10 @@ pub fn run() {
                 Some(_) => root.join("videos"),
                 None => app.path().video_dir().unwrap_or_else(|_| root.join("videos")).join("IAMaster"),
             };
-            app.manage(core::start(root, videos, move || {
+            // O Chrome salva sempre na pasta real do usuário; daqui só se lê.
+            let downloads = std::env::var_os("IAMASTER_DOWNLOADS_DIR").map(std::path::PathBuf::from)
+                .or_else(|| app.path().download_dir().ok()).unwrap_or_else(|| root.join("downloads"));
+            app.manage(core::start(root, downloads, videos, move || {
                 let _ = handle.emit_to("main", "iamaster:change", ());
             })?);
             if !cfg!(debug_assertions) || !std::env::args().any(|a| a == "--smoke-test") {

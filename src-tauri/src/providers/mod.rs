@@ -33,7 +33,11 @@ pub enum Update {
 }
 /// `Context` descreve o PC e as ferramentas do IAMaster; só vai a modelos que podem usá-las.
 pub enum TurnPart { Text(String), Context(String), Image { path: PathBuf, mime: String } }
+/// Nenhuma mensagem foi enviada ao modelo quando este erro aparece.
+pub const CHROME_OFF: &str = "O Chrome não respondeu, e nada foi enviado. Abra o Chrome e use na extensão do Claude a mesma conta claude.ai desta conta do IAMaster. Ou desligue o Vídeo pelo Flow no menu da conversa.";
 pub struct Turn {
+    /// Liga o Claude in Chrome neste turno.
+    pub chrome: bool,
     pub model: String,
     pub parts: Vec<TurnPart>,
     pub local_history: Vec<Message>,

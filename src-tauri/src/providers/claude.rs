@@ -52,6 +52,28 @@ fn turn_args() -> Vec<String> {
     .map(str::to_string)
     .collect()
 }
+/// Pergunta à extensão do Chrome se ela responde, antes de enviar qualquer mensagem ao modelo.
+async fn chrome_ready(input: &mut (impl AsyncWriteExt + Unpin), output: &mut (impl tokio::io::AsyncBufRead + Unpin)) -> Result<bool, String> {
+    let calls = std::iter::once(json!({"subtype":"initialize"})).chain(std::iter::repeat_n(
+        json!({"subtype":"mcp_call","tool":"mcp__claude-in-chrome__tabs_context_mcp","arguments":{"createIfEmpty":false}}), 8));
+    for (n, request) in calls.enumerate() {
+        // A extensão leva alguns segundos para se ligar ao cliente recém-aberto.
+        if n > 1 { tokio::time::sleep(Duration::from_millis(if cfg!(test) { 1 } else { 2000 })).await; }
+        let key = format!("iamaster-chrome-{n}");
+        let mut line = serde_json::to_vec(&json!({"type":"control_request","request_id":key,"request":request})).map_err(|_| "Requisição inválida.")?;
+        line.push(b'\n');
+        input.write_all(&line).await.map_err(|_| "Canal Claude encerrado.")?;
+        let answer = loop {
+            let e = process::read_json(output).await?;
+            if e["type"] == "control_response" && e["response"]["request_id"] == key.as_str() { break e; }
+        };
+        let answer = &answer["response"];
+        if n > 0 && answer["subtype"] == "success" && answer["response"]["isError"] != true
+            && answer["response"]["content"].as_array().is_some_and(|c| !c.is_empty())
+            && !answer["response"]["content"].to_string().contains("not connected") { return Ok(true); }
+    }
+    Ok(false)
+}
 fn tool_detail(input: &Value) -> String {
     ["command", "file_path", "query", "url", "description", "pattern"]
         .iter()
@@ -135,6 +157,7 @@ impl Client {
             .map(|b| b.session_id.clone())
             .unwrap_or_else(id);
         let mut args = turn_args();
+        if turn.chrome { args.push("--chrome".into()); }
         args.extend([
             "--model".into(),
             turn.model.clone(),
@@ -154,6 +177,7 @@ impl Client {
         let mut input = child.stdin.take().ok_or("Entrada Claude ausente.")?;
         let mut output = BufReader::new(child.stdout.take().ok_or("Saída Claude ausente.")?);
         let execute = async {
+            if turn.chrome && !timeout(Duration::from_secs(30), chrome_ready(&mut input, &mut output)).await.unwrap_or(Ok(false))? { return Err(super::CHROME_OFF.into()); }
             let mut content = Vec::new();
             for part in &turn.parts {
                 match part {
@@ -279,5 +303,32 @@ mod tests {
         assert_eq!(models[0].name, "Opus · claude-opus-5-5");
         assert_eq!(models[1].name, "Sonnet · claude-sonnet-5-5");
         assert!(models.iter().all(|m| m.source == "provider" && m.input_modalities.contains(&"image".to_string())));
+    }
+
+    #[tokio::test]
+    async fn chrome_is_checked_before_any_message() {
+        use tokio::io::AsyncBufReadExt;
+        use super::*;
+        for (reply, expected) in [("Tab Context", true), ("Browser extension is not connected.", false)] {
+            let (ours, theirs) = tokio::io::duplex(65536);
+            let (read, mut write) = tokio::io::split(ours);
+            let server = tokio::spawn(async move {
+                let (read, mut write) = tokio::io::split(theirs);
+                let mut lines = BufReader::new(read).lines();
+                let mut kinds = vec![];
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let e: Value = serde_json::from_str(&line).unwrap();
+                    kinds.push(e["type"].as_str().unwrap().to_owned());
+                    let answer = json!({"type":"control_response","response":{"subtype":"success","request_id":e["request_id"],"response":{"content":[{"type":"text","text":reply}]}}});
+                    write.write_all(format!("{answer}\n").as_bytes()).await.unwrap();
+                }
+                kinds
+            });
+            let mut read = BufReader::new(read);
+            assert_eq!(chrome_ready(&mut write, &mut read).await.unwrap(), expected);
+            write.shutdown().await.unwrap();
+            let kinds = server.await.unwrap();
+            assert!(kinds.len() >= 2 && kinds.iter().all(|k| k == "control_request"));
+        }
     }
 }

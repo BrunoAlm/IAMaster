@@ -45,7 +45,7 @@ impl Core {
         let card = higgsfield::card(prompt, None, Default::default())?;
         let at = now();
         let message = |role: &str, text: &str, created_at: i64, video| Message {
-            id: id(), conversation_id: c.id.clone(), role: role.into(), text: text.into(), created_at, run_id: None, media_ids: vec![], speech: None, video,
+            id: id(), conversation_id: c.id.clone(), role: role.into(), text: text.into(), created_at, run_id: None, media_ids: vec![], speech: None, google_flow: None, video,
         };
         let user = message("user", prompt.trim(), at, None);
         let answer = message("assistant", "Escolha as opções e confira o preço antes de gerar.", at + 1, Some(Box::new(card)));
